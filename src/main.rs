@@ -503,6 +503,7 @@ impl App {
         self.place();
     }
     fn act(&mut self, a: Act) {
+        trail(format!("{a:?}"));
         let mut place = false;
         match a {
             Act::Menu => return self.menu(),
@@ -551,7 +552,7 @@ impl App {
                 }
             }
             Act::Arrange => { self.arrange = !self.arrange; self.drag = None; if self.settings { self.settings = false; self.page_scroll = 0.0; place = self.cols() == 1; } }
-            Act::Drag(_) | Act::Resize(_) => {} // handled where the mouse button goes down
+            Act::Drag(_) | Act::Resize(..) => {} // handled where the mouse button goes down
             Act::Order(i) => {
                 let items: Vec<_> = (0..self.cfg.layout.len()).map(|k| (tf("Position {0}", &[&n(&(k + 1).to_string())]), k == i)).collect();
                 if let Some(to) = self.popup(&items).checked_sub(1) { if i < self.cfg.layout.len() { let e = self.cfg.layout.remove(i); self.cfg.layout.insert(to.min(self.cfg.layout.len()), e); } }
@@ -769,17 +770,36 @@ impl App {
         let mut items = vec![(t(KINDS[kind].name).to_string(), false), (String::new(), false)];
         if !one { items.extend([(t("Small").to_string(), size == Size::S), (t("Medium").to_string(), size == Size::M), (t("Large").to_string(), size == Size::L), (String::new(), false)]); }
         let base = items.len();
-        items.extend([(t("Move to top").to_string(), false), (t("Hide").to_string(), false)]);
+        items.extend([(t("Move to top").to_string(), false), (t("Hide").to_string(), false), (String::new(), false), (t("Arrange widgets").to_string(), self.arrange), (t("Settings").to_string(), false)]);
         match self.popup(&items) {
             3 if !one => self.cfg.layout[i].1 = Size::S,
             4 if !one => self.cfg.layout[i].1 = Size::M,
             5 if !one => self.cfg.layout[i].1 = Size::L,
             r if r == base + 1 => { let e = self.cfg.layout.remove(i); self.cfg.layout.insert(0, e); }
             r if r == base + 2 => return self.act(Act::Widget(kind)),
+            r if r == base + 4 => return self.act(Act::Arrange),
+            r if r == base + 5 => return self.act(Act::Settings),
             _ => return,
         }
         self.cfg.save();
         self.draw();
+    }
+    /// The place in the order that would put widget `i` under the pointer (window coordinates), trying each in turn.
+    fn slot_at(&mut self, i: usize, mx: f32, my: f32) -> Option<usize> {
+        let (top, room) = (self.head() - self.page_scroll, self.view.1 - self.head() - 2.0);
+        let saved = self.cfg.layout.clone();
+        let mut found = None;
+        for j in 0..saved.len() {
+            if j == i { continue; }
+            let mut l = saved.clone();
+            let e = l.remove(i);
+            l.insert(j, e);
+            self.cfg.layout = l;
+            let (placed, _) = self.layout(room);
+            if placed.iter().find(|p| p.0 == j).is_some_and(|p| { let x = self.g.mx(p.1.x, p.1.w); mx >= x && mx < x + p.1.w && my >= p.1.y + top && my < p.1.y + top + p.1.h }) { found = Some(j); break; }
+        }
+        self.cfg.layout = saved;
+        found
     }
     /// The pointer moved while a widget is held in arrange mode: reorder it, or change its size.
     fn dragging(&mut self) {
@@ -787,18 +807,11 @@ impl App {
         let (mx, my) = self.mouse;
         if !d.moved && (mx - d.from.0).hypot(my - d.from.1) > 4.0 { d.moved = true; }
         if d.moved && d.i < self.cfg.layout.len() {
-            if d.resize {
-                // The size whose shape is nearest to the dragged outline wins.
-                let grow = if self.g.is_rtl() { d.from.0 - mx } else { mx - d.from.0 };
-                let (tw, th) = (d.was.w + grow, d.was.h + my - d.from.1);
-                let kind = self.cfg.layout[d.i].0;
-                let mut best = (f32::MAX, Size::M);
-                for size in [Size::S, Size::M, Size::L] {
-                    let w = if size == Size::S { ui::COLW } else { 2.0 * ui::COLW + ui::GAP };
-                    let score = (w - tw).abs() / ui::COLW + ((KINDS[kind].height)(self, size, w) - th).abs() / 70.0;
-                    if score < best.0 - 0.01 { best = (score, size); }
-                }
-                self.cfg.layout[d.i].1 = best.1;
+            if d.resize != 0 {
+                // Measured from where the edge was picked up, so the outline grows the way the pointer moves.
+                let (tw, th) = (d.was.w + d.side * (mx - d.from.0), d.was.h + my - d.from.1);
+                let (kind, now) = self.cfg.layout[d.i];
+                self.cfg.layout[d.i].1 = ui::fit(now, d.resize, tw, th, |size, w| (KINDS[kind].height)(self, size, w));
             } else {
                 // Change places with the widget under the pointer, once: it moves again only after the pointer has
                 // left that widget, or the two would swap back and forth on every move.
@@ -811,7 +824,12 @@ impl App {
                         d.over = Some(kind);
                     }
                     Some(_) => {}
-                    None => d.over = None,
+                    None => {
+                        d.over = None;
+                        // Over a gap, such as the free column beside a small card: the card goes to the place in the
+                        // order where it would land under the pointer, if there is one.
+                        if let Some(j) = self.slot_at(d.i, mx, my) { let e = self.cfg.layout.remove(d.i); self.cfg.layout.insert(j, e); d.i = j; }
+                    }
                 }
             }
         }
@@ -863,21 +881,43 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             a.draw();
         }
         WM_MOUSELEAVE => { a.tracking = false; a.mouse = (-1.0, -1.0); a.hover = None; a.draw(); }
-        WM_SETCURSOR if (lp.0 & 0xFFFF) as u32 == HTCLIENT => { SetCursor(LoadCursorW(None, if a.hover.is_some() { IDC_HAND } else { IDC_ARROW }).ok()); return LRESULT(1); }
+        WM_SETCURSOR if (lp.0 & 0xFFFF) as u32 == HTCLIENT => {
+            // Edges show the arrows a window's edges show. A card's empty part is grabbed with the plain arrow.
+            let c = match a.hover {
+                Some(Act::Resize(_, ui::WIDTH)) => IDC_SIZEWE,
+                Some(Act::Resize(_, ui::HEIGHT)) => IDC_SIZENS,
+                Some(Act::Resize(i, _)) => {
+                    // The bottom-right corner (on screen) drags along one diagonal, the bottom-left along the other.
+                    let right = a.placed.iter().find(|p| p.0 == i).is_some_and(|p| a.mouse.0 > a.g.mx(p.1.x, p.1.w) + p.1.w / 2.0);
+                    if right { IDC_SIZENWSE } else { IDC_SIZENESW }
+                }
+                Some(Act::Drag(_)) => if a.arrange { IDC_SIZEALL } else { IDC_ARROW },
+                Some(_) => IDC_HAND,
+                None => IDC_ARROW,
+            };
+            SetCursor(LoadCursorW(None, c).ok());
+            return LRESULT(1);
+        }
         WM_LBUTTONDOWN => {
             let (x, y) = xy(lp);
             let (fx, fy) = (x as f32 / s, y as f32 / s);
             match a.hit(fx, fy) {
-                Some(Act::Drag(i)) | Some(Act::Resize(i)) => if let Some(&(_, r, _)) = a.placed.iter().find(|p| p.0 == i) {
-                    let resize = a.hit(fx, fy) == Some(Act::Resize(i));
-                    a.drag = Some(Drag { i, resize, from: (fx, fy), grab: (fx - a.g.mx(r.x, r.w), fy - r.y), was: r, moved: false, over: None });
+                Some(Act::Drag(i)) | Some(Act::Resize(i, _)) => if let Some(&(_, r, _)) = a.placed.iter().find(|p| p.0 == i) {
+                    let resize = match a.hit(fx, fy) { Some(Act::Resize(_, k)) => k, _ => 0 };
+                    let left = a.g.mx(r.x, r.w);
+                    let side = if fx > left + r.w / 2.0 { 1.0 } else { -1.0 };
+                    trail(format!("pick up widget {i} ({}), resize {resize}", a.cfg.layout.get(i).map_or("?", |e| KINDS[e.0].id)));
+                    a.drag = Some(Drag { i, resize, side, from: (fx, fy), grab: (fx - left, fy - r.y), was: r, moved: false, over: None });
                     SetCapture(h);
                 },
                 Some(z) => a.act(z),
                 None => if a.confirm.take().is_some() { a.draw(); },
             }
         }
-        WM_LBUTTONUP | WM_CAPTURECHANGED => if a.drag.take().is_some() { if m == WM_LBUTTONUP { let _ = ReleaseCapture(); } a.cfg.save(); a.hover = a.hit(a.mouse.0, a.mouse.1); a.draw(); },
+        WM_LBUTTONUP | WM_CAPTURECHANGED => if let Some(d) = a.drag.take() {
+            // A click on a card's empty part, without moving, is not a drag: it closes an open question, as elsewhere.
+            if !d.moved { a.confirm = None; }
+            trail(format!("let go: {}", a.cfg.layout.iter().map(|e| format!("{}:{:?}", KINDS[e.0].id, e.1)).collect::<Vec<_>>().join(","))); if m == WM_LBUTTONUP { let _ = ReleaseCapture(); } a.cfg.save(); a.hover = a.hit(a.mouse.0, a.mouse.1); a.draw(); },
         WM_SIZING => {
             // Dragging the bar's side edge snaps it to one, two, three or four columns.
             let r = &mut *(lp.0 as *mut RECT);
@@ -887,15 +927,16 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 let cols = (1..=4usize).min_by(|x, y| (bar_w(*x) - w).abs().total_cmp(&(bar_w(*y) - w).abs())).unwrap_or(2);
                 let pw = (bar_w(cols) * s).round() as i32;
                 if edge == WMSZ_LEFT { r.left = r.right - pw } else { r.right = r.left + pw }
+                if a.cfg.cols != cols { trail(format!("bar width: {cols} columns")); }
                 a.cfg.cols = cols;
                 a.sizing = true;
                 return LRESULT(1);
             }
         }
-        WM_RBUTTONUP if a.arrange => {
-            // In arrange mode a right-click on a widget offers its sizes and hiding it.
+        WM_RBUTTONUP if !a.settings => {
+            // A right-click on a widget offers its sizes, moving it to the top and hiding it; elsewhere, the dock's menu.
             let (x, y) = xy(lp);
-            match a.hit(x as f32 / s, y as f32 / s) { Some(Act::Drag(i)) | Some(Act::Resize(i)) | Some(Act::Order(i)) => a.card_menu(i), _ => a.menu() }
+            match a.hit(x as f32 / s, y as f32 / s) { Some(Act::Drag(i)) | Some(Act::Resize(i, _)) | Some(Act::Order(i)) => a.card_menu(i), _ => a.menu() }
         }
         WM_RBUTTONUP | WM_NCRBUTTONUP => a.menu(),
         WM_MOUSEWHEEL => {
@@ -1077,8 +1118,29 @@ fn shot(a: &[String]) -> Result<()> {
     std::fs::write(g(0), f).map_err(|e| Error::new(E_FAIL, e.to_string()))
 }
 
+/// The last things the user did, kept so a crash report can say what led to it. Nothing here leaves the PC.
+static TRAIL: std::sync::Mutex<VecDeque<String>> = std::sync::Mutex::new(VecDeque::new());
+pub fn trail(s: String) {
+    if let Ok(mut t) = TRAIL.lock() { if t.len() >= 30 { t.pop_front(); } t.push_back(s); }
+}
+/// Writes what went wrong to `.sidebardock\crash.txt`, beside the settings, so a crash can be found and fixed.
+fn crash_report(what: &str) {
+    let steps = TRAIL.try_lock().map(|t| t.iter().cloned().collect::<Vec<_>>().join("\n")).unwrap_or_default();
+    let text = format!("Sidebar Dock {} stopped.\n{what}\n\nThe last things done before it stopped, oldest first:\n{steps}\n", env!("CARGO_PKG_VERSION"));
+    let _ = std::fs::write(sys::file().with_file_name("crash.txt"), text);
+}
+unsafe extern "system" fn crashed(e: *const windows::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS) -> i32 {
+    // The address is given from the start of the program, so it can be matched to the code of this exact build.
+    let base = GetModuleHandleW(None).map(|h| h.0 as usize).unwrap_or(0);
+    let (code, at) = e.as_ref().and_then(|e| e.ExceptionRecord.as_ref()).map_or((0, 0), |r| (r.ExceptionCode.0 as u32, r.ExceptionAddress as usize));
+    crash_report(&format!("Exception {code:#010x} at program offset {:#x}", at.wrapping_sub(base)));
+    0 // let Windows end the program as it would have
+}
+
 fn main() -> Result<()> {
+    std::panic::set_hook(Box::new(|p| crash_report(&format!("Internal error: {p}"))));
     unsafe {
+        windows::Win32::System::Diagnostics::Debug::SetUnhandledExceptionFilter(Some(crashed));
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let args: Vec<String> = std::env::args().skip(1).collect();
@@ -1126,6 +1188,7 @@ fn main() -> Result<()> {
         let toast = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, w!("SidebarDockToast"), w!("Sidebar Dock notification"), WS_POPUP, 0, 0, 320, 84, None, None, Some(inst.into()), None)?;
         let mut app = Box::new(App::new()?);
         app.hwnd = hwnd;
+        sys::refresh_version();
         app.toast_hwnd = toast;
         app.taskbar_msg = RegisterWindowMessageW(w!("TaskbarCreated"));
         app.d.tick(false, true);

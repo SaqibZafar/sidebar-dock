@@ -13,8 +13,8 @@ pub enum Act {
     Menu, Settings, Sort(bool), Ask(String), Kill(String), Cancel, PublicIp, Mode(Mode), Look(Look), Tint(i32), Edge(bool), Monitor, Cols,
     /// Shows or hides a widget.
     Widget(usize),
-    /// Arrange mode on or off; then dragging, resizing or renumbering the widget at that place in the layout.
-    Arrange, Drag(usize), Resize(usize), Order(usize),
+    /// Arrange mode on or off; then dragging, resizing (by CORNER, WIDTH or HEIGHT) or renumbering the widget at that place in the layout.
+    Arrange, Drag(usize), Resize(usize, u8), Order(usize),
     /// A click inside a widget: its kind and a code of its own choosing.
     W(usize, u32),
     Theme(usize), Style(usize), Zoom(usize), Lang, Numerals, Anim,
@@ -72,9 +72,28 @@ pub fn bytes(b: u64) -> String {
     if m < 1000.0 { format!("{m:.0} MB") } else if m < 102400.0 { format!("{:.1} GB", m / 1024.0) } else if m < 1024000.0 { format!("{:.0} GB", m / 1024.0) } else { format!("{:.1} TB", m / 1048576.0) }
 }
 
-/// A widget being moved or resized in arrange mode.
+/// How a card is resized: by a corner, by a side edge (its width), or by its bottom edge (its height).
+pub const CORNER: u8 = 1;
+pub const WIDTH: u8 = 2;
+pub const HEIGHT: u8 = 3;
+/// The size a card takes while an edge is dragged: `how` is CORNER, WIDTH or HEIGHT, `w` and `h` the outline the
+/// pointer has made, and `height(size, width)` the widget's height at each size. Small is one column wide; medium and
+/// large are two columns wide, large being taller. A side edge only chooses narrow or wide, keeping medium or large as
+/// it was; the bottom edge picks the nearest height; a corner weighs both.
+pub fn fit(now: Size, how: u8, w: f32, h: f32, height: impl Fn(Size, f32) -> f32) -> Size {
+    let wide = 2.0 * COLW + GAP;
+    let narrow = w < (COLW + wide) / 2.0;
+    let near = |sizes: &[Size], score: &dyn Fn(Size) -> f32| sizes.iter().copied().fold((f32::MAX, now), |b, s| { let v = score(s); if v < b.0 - 0.01 { (v, s) } else { b } }).1;
+    let width_of = |s: Size| if s == Size::S { COLW } else { wide };
+    match how {
+        WIDTH => if narrow { Size::S } else if now == Size::S { Size::M } else { now },
+        HEIGHT => near(&[Size::S, Size::M, Size::L], &|s| (height(s, width_of(s)) - h).abs()),
+        _ => near(&[Size::S, Size::M, Size::L], &|s| (width_of(s) - w).abs() / COLW + (height(s, width_of(s)) - h).abs() / 70.0),
+    }
+}
+/// A widget being moved (resize 0) or resized. `side` is 1 when the edge held is on the right of the screen, -1 on the left.
 #[derive(Clone, Copy)]
-pub struct Drag { pub i: usize, pub resize: bool, pub from: (f32, f32), pub grab: (f32, f32), pub was: R, pub moved: bool,
+pub struct Drag { pub i: usize, pub resize: u8, pub side: f32, pub from: (f32, f32), pub grab: (f32, f32), pub was: R, pub moved: bool,
     /// The kind of the widget the dragged one last changed places with, so it does not swap back and forth while the pointer stays on it.
     pub over: Option<usize> }
 
@@ -305,11 +324,16 @@ impl App {
             self.g.para(t("No widgets are on the dock. Open settings to add some."), X + 8.0, head + 20.0, w - 2.0 * X - 16.0, 80.0, BODY, 400, th.ink2);
             return;
         }
-        let dragging = self.drag.filter(|d| d.moved && !d.resize);
+        let dragging = self.drag.filter(|d| d.moved && d.resize == 0);
+        let free = !self.arrange && self.drag.is_none_or(|d| !d.moved);
+        let cols = self.cols();
         for (i, r, size) in self.placed.clone() {
             if r.y + r.h < head || r.y > h { continue; }
             let kind = self.cfg.layout[i].0;
             let keep = self.zones.len();
+            // Outside arrange mode a card can still be picked up by any part that is not a button: this zone goes
+            // in first, so the widget's own zones, added after it, win.
+            if free { self.zone(r.x, r.y, r.w, r.h, Act::Drag(i)); }
             if dragging.is_some_and(|d| d.i == i) {
                 // The card being dragged leaves an outline where it will land.
                 self.g.fill(r.x, r.y, r.w, r.h, 10.0, alpha(th.accent, 0.12));
@@ -327,11 +351,9 @@ impl App {
                 let hot = self.zone(r.x - 6.0, r.y - 6.0, bw + 4.0, 21.0, Act::Order(i));
                 self.g.fill(r.x - 5.0, r.y - 5.0, bw, 17.0, 8.5, if hot { mix(th.accent, !0, 0.2) } else { th.accent });
                 self.g.text(&label, r.x - 5.0, r.y - 5.0, bw, 16.0, 10.5, 700, th.on_accent, Al::C);
-                if self.cols() > 1 {
-                    self.zone(r.x + r.w - 18.0, r.y + r.h - 18.0, 18.0, 18.0, Act::Resize(i));
-                    for k in 0..2 { let o = 4.0 + k as f32 * 4.0; self.g.line(&[v(r.x + r.w - o, r.y + r.h - 3.0), v(r.x + r.w - 3.0, r.y + r.h - o)], alpha(th.ink, 0.8), 1.5, None); }
-                }
+                if cols > 1 { for k in 0..2 { let o = 4.0 + k as f32 * 4.0; self.g.line(&[v(r.x + r.w - o, r.y + r.h - 3.0), v(r.x + r.w - 3.0, r.y + r.h - o)], alpha(th.ink, 0.8), 1.5, None); } }
             }
+            if cols > 1 && (free || self.arrange) && !dragging.is_some_and(|d| d.i == i) { self.edges(i, r); }
         }
         if let Some(d) = dragging {
             // The dragged card follows the pointer, drawn last so it is on top.
@@ -354,6 +376,32 @@ impl App {
             let k = self.g.ltr(0.0, w);
             self.g.fill(if self.cfg.right { 0.0 } else { w - 5.0 }, h / 2.0 - 26.0, 5.0, 52.0, 2.5, th.accent);
             self.g.unltr(k);
+        }
+    }
+
+    /// The edges a card is resized by, like a window's: either side for its width, the bottom for its height, and the
+    /// bottom corners for both. Each reaches a little into the gap beside the card. The edge under the pointer lights up.
+    fn edges(&mut self, i: usize, r: R) {
+        let (a, o) = (4.0, 3.0); // how far an edge reaches into the card, and out of it
+        let zones = [
+            (r.x - o, r.y + 10.0, a + o, r.h - 20.0, WIDTH), (r.x + r.w - a, r.y + 10.0, a + o, r.h - 20.0, WIDTH),
+            (r.x + 10.0, r.y + r.h - a, r.w - 20.0, a + o, HEIGHT),
+            (r.x - o, r.y + r.h - 10.0, 10.0 + o, 10.0 + o, CORNER), (r.x + r.w - 10.0, r.y + r.h - 10.0, 10.0 + o, 10.0 + o, CORNER),
+        ];
+        for (x, y, w, h, k) in zones {
+            // Both sides share one action, so only the side under the pointer, or the one being dragged, lights up.
+            let sx = self.g.mx(x, w);
+            let side = if sx + w / 2.0 > self.g.mx(r.x, r.w) + r.w / 2.0 { 1.0 } else { -1.0 };
+            let (mx, my) = self.mouse;
+            let under = self.zone(x, y, w, h, Act::Resize(i, k)) && mx >= sx && mx < sx + w && my >= y && my < y + h;
+            if under || self.drag.is_some_and(|d| d.i == i && d.resize == k && (k == HEIGHT || d.side == side)) {
+                let c = self.th.accent;
+                match k {
+                    WIDTH => self.g.fill(if x < r.x { r.x - 1.0 } else { r.x + r.w - 1.0 }, r.y + 12.0, 2.0, r.h - 24.0, 1.0, c),
+                    HEIGHT => self.g.fill(r.x + 12.0, r.y + r.h - 1.0, r.w - 24.0, 2.0, 1.0, c),
+                    _ => { self.g.fill(r.x + 12.0, r.y + r.h - 1.0, r.w - 24.0, 2.0, 1.0, c); self.g.fill(if x < r.x { r.x - 1.0 } else { r.x + r.w - 1.0 }, r.y + 12.0, 2.0, r.h - 24.0, 1.0, c); }
+                }
+            }
         }
     }
 
@@ -578,6 +626,31 @@ pub fn contributors() -> Vec<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    /// A widget 62 tall when small, 100 medium and 200 large.
+    fn hh(s: Size, _: f32) -> f32 { match s { Size::S => 62.0, Size::M => 100.0, Size::L => 200.0 } }
+    const WIDE: f32 = 2.0 * COLW + GAP;
+    #[test]
+    fn side_edge_only_changes_width() {
+        assert_eq!(fit(Size::M, WIDTH, 160.0, 100.0, hh), Size::S);
+        assert_eq!(fit(Size::L, WIDTH, 200.0, 200.0, hh), Size::S);
+        assert_eq!(fit(Size::S, WIDTH, 280.0, 62.0, hh), Size::M);
+        assert_eq!(fit(Size::L, WIDTH, WIDE + 40.0, 200.0, hh), Size::L, "widening a large card keeps it large");
+        assert_eq!(fit(Size::M, WIDTH, 240.0, 100.0, hh), Size::M, "short of half way it stays");
+    }
+    #[test]
+    fn bottom_edge_picks_the_nearest_height() {
+        assert_eq!(fit(Size::M, HEIGHT, WIDE, 180.0, hh), Size::L);
+        assert_eq!(fit(Size::L, HEIGHT, WIDE, 110.0, hh), Size::M);
+        assert_eq!(fit(Size::M, HEIGHT, WIDE, 40.0, hh), Size::S, "pushed up past medium it becomes small");
+        assert_eq!(fit(Size::S, HEIGHT, COLW, 90.0, hh), Size::M);
+    }
+    #[test]
+    fn corner_weighs_both() {
+        assert_eq!(fit(Size::M, CORNER, COLW, 62.0, hh), Size::S);
+        assert_eq!(fit(Size::S, CORNER, WIDE, 210.0, hh), Size::L);
+        assert_eq!(fit(Size::S, CORNER, WIDE, 100.0, hh), Size::M);
+    }
     #[test]
     fn contributors_are_listed() {
         let c = super::contributors();

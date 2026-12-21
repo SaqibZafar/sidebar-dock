@@ -1,12 +1,12 @@
 # Microsoft Store listing for Sidebar Dock
 
-These are the texts for the first Store submission, version 0.8.0 (0.7.1 was never submitted). Later updates reuse them.
+These are the Store texts for version 0.9.1. Later updates reuse them.
 
 ## Properties
 
 - **Category:** Utilities & tools (subcategory: none needed)
 - **Personal information:** "Yes", this product accesses personal information. See [Personal information](#personal-information) below for the answer in full.
-- **Privacy policy URL:** https://github.com/SaqibZafar/sidebar-dock/blob/main/PRIVACY.md (the 0.8 policy is on `main`)
+- **Privacy policy URL:** https://github.com/SaqibZafar/sidebar-dock/blob/main/PRIVACY.md (served from `main`)
 - **Website:** https://github.com/SaqibZafar/sidebar-dock
 - **Support contact:** https://github.com/SaqibZafar/sidebar-dock/issues
 - **System requirements:** Windows 10 version 2004 or later, x64. Best on Windows 11.
@@ -51,6 +51,7 @@ Your PC
 - Network speed up and down, with your local and public IP
 - Free space and read and write speed for every drive, with a warning when one is nearly full
 - Battery: how full it is and how long it will last
+- Power plan: switch between your Windows power plans, including your own, with one click
 
 Prayer times
 - Optional: prayer times are off until you add them
@@ -75,7 +76,7 @@ More widgets, all optional
 
 Your layout
 - Small, medium and large widgets on a grid of one to four columns
-- Drag to reorder, drag a corner to resize
+- Drag a widget to move it, drag its edges to resize it
 - Pinned: reserves its strip of the screen, so maximised windows stop beside it
 - On desktop: cards on your wallpaper, behind your windows
 - Window: a floating panel you can drag anywhere
@@ -95,32 +96,29 @@ No accounts, no ads, no tracking. Nothing goes online unless you turn on a featu
 
 **What's new in this version:**
 
-Version 0.8.0
-- Widgets on a grid of one to four columns, each in small, medium and large sizes. Arrange mode: drag to reorder, drag a corner to resize, right-click for sizes, move to top or hide.
-- New widgets, all off until you add them: Weather, Calendar, Notes, To-do, Qibla and sun, Timer, World clocks, Markets, Now playing and Battery.
-- Themes: Dark, Light, Windows and Contrast. Styles: Cards, Flat and Minimal. A Size setting of 100, 115 or 130%, and an Animation switch.
-- 16 languages, with Arabic, Urdu and Persian laid out right to left. Translations other than English were machine-written and not yet checked by native speakers; corrections are welcome.
-- A font for each language: Geist built in, Windows fonts, or a Google font from a searchable list.
-- The prayer card's sun is a crescent at night, the part of the day already gone is lit, and stars come out after dark.
-- Country and city lists you can search by typing.
+Version 0.9.1
+- New widget: Power plan. Switch between your Windows power plans with one click, including plans you made yourself. Add it in Settings > Widgets.
+- Move a widget by dragging it, and drop it on another widget or in an empty space.
+- Resize a widget by dragging its edges, as you would a window's: narrow or wide, shorter or taller.
+- Right-click a widget to choose its size, move it to the top or hide it.
 
 **Product features** (up to 20, at most 200 characters each, one per line):
 
 - Processor, memory and graphics meters
 - App list by processor or memory use; end an app in two clicks
 - Network speed, drive space and drive activity
+- Switch Windows power plans with one click, including your own
 - Prayer times for 5 madhabs and 18 calculation methods, calculated on your PC
 - Azan reminders, chosen prayer by prayer
 - Prayer times for any of 34,000 cities, or your detected location
 - Qibla direction, sunrise and sunset, and the moon's phase
 - Weather now, by the hour and for the week
 - Calendar with Hijri dates and events from your Outlook.com, Google or iCloud calendar link
-- Notes and a to-do list
-- Focus timer, stopwatch and countdown to a date
+- Notes, a to-do list, and a focus timer, stopwatch and countdown to a date
 - World clocks for up to six cities
 - Currency and crypto prices; shares with your own free key
 - Now playing, with play/pause and skip
-- Small, medium and large widgets on one to four columns; drag to arrange
+- Small, medium and large widgets on one to four columns; drag to move, drag edges to resize
 - Pinned, desktop or floating window
 - Dark, Light, Contrast or Windows theme, in three styles and three sizes
 - 16 languages, including Arabic, Urdu and Persian right to left
@@ -129,17 +127,17 @@ Version 0.8.0
 
 **Search terms** (up to 7): prayer times, azan, namaz, sidebar, system monitor, gadgets, desktop widgets
 
-**Screenshots:** `packaging/store/screenshot-1.png`, `screenshot-2.png` and `screenshot-3.png` (1920 × 1080), all of version 0.8.
+**Screenshots:** `packaging/store/screenshot-1.png`, `screenshot-2.png` and `screenshot-3.png` (1920 × 1080), all of version 0.9.
 
 **Store logo:** 300 × 300 from `packaging/Assets/Square44x44Logo.targetsize-256_altform-unplated.png`, or leave the package logos to be used.
 
 ## Notes for certification
 
-Paste this into **Submission options > Notes for certification** (Partner Center allows 2,000 characters; this is 1708):
+Paste this into **Submission options > Notes for certification** (Partner Center allows 2,000 characters; this is 1833):
 
-> Classic Win32 desktop sidebar in Rust. runFullTrust: it reserves a screen edge (appbar API), reads processor, memory, network and disk statistics, and lists running apps so the user can end one (always confirmed; core Windows processes protected). No account or sign-in.
+> Classic Win32 desktop sidebar in Rust. runFullTrust: it reserves a screen edge (appbar API), reads processor, memory, network and disk statistics, and lists running apps so the user can end one (always confirmed; core Windows processes protected), and switches the Windows power plan when the user clicks one (Power plan widget, documented PowerSetActiveScheme API). No account or sign-in.
 >
-> First run shows Processor, Memory, Graphics, Apps, Network, Drives. Other widgets are off until added: gear icon > Settings > Widgets. "Arrange widgets" there: drag to move, drag a corner to resize, right-click for sizes. Width, theme, language and font are in Settings.
+> First run shows Processor, Memory, Graphics, Apps, Network, Drives. Other widgets are off until added: gear icon > Settings > Widgets. Drag a widget to move it, drag its edges to resize it, right-click it for sizes. Width, theme, language and font are in Settings.
 >
 > Location: read only after the user adds Prayer times, via Windows.Devices.Geolocation, which shows the Windows consent prompt. If refused, New York City is used and any of 34,000 built-in cities can be chosen offline. It stays on the PC, except as below for Weather.
 >
@@ -150,7 +148,7 @@ Paste this into **Submission options > Notes for certification** (Partner Center
 > - api.frankfurter.dev, api.coingecko.com, and finnhub.io or api.twelvedata.com (user's own key): Markets widget, the watchlist symbols.
 > - fonts.googleapis.com, fonts.gstatic.com: when a Google font is picked in Settings > Language > Font.
 >
-> Notes, To-do, Timer, World clocks, Qibla, Battery and Now playing work offline. Settings are in %USERPROFILE%\.sidebardock\settings.ini and kept after uninstall; "Reset settings" deletes them. Starts at sign-in through the package's startup task (can be turned off). To test alerts: Settings > Notifications > "Show a test notification".
+> Notes, To-do, Timer, World clocks, Qibla, Battery, Power plan and Now playing work offline. Settings are in %USERPROFILE%\.sidebardock\settings.ini and kept after uninstall; "Reset settings" deletes them. Starts at sign-in through the package's startup task (can be turned off). To test alerts: Settings > Notifications > "Show a test notification".
 
 **Restricted capability justification for runFullTrust:**
 

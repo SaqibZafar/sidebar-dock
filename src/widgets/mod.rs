@@ -16,6 +16,7 @@ pub mod media;
 pub mod mem;
 pub mod network;
 pub mod notes;
+pub mod power;
 pub mod praytimes;
 pub mod qibla;
 pub mod timer;
@@ -75,10 +76,11 @@ pub const WORLD: usize = 13;
 pub const MARKETS: usize = 14;
 pub const MEDIA: usize = 15;
 pub const BATTERY: usize = 16;
+pub const POWER: usize = 17;
 /// Every widget, in the order of the constants above. The order is also the order in the settings list.
-pub static KINDS: [&Spec; 17] = [
+pub static KINDS: [&Spec; 18] = [
     &praytimes::SPEC, &cpu::SPEC, &mem::SPEC, &gpu::SPEC, &apps::SPEC, &network::SPEC, &drives::SPEC, &weather::SPEC, &calendar::SPEC,
-    &notes::SPEC, &todo::SPEC, &qibla::SPEC, &timer::SPEC, &world::SPEC, &markets::SPEC, &media::SPEC, &battery::SPEC,
+    &notes::SPEC, &todo::SPEC, &qibla::SPEC, &timer::SPEC, &world::SPEC, &markets::SPEC, &media::SPEC, &battery::SPEC, &power::SPEC,
 ];
 pub fn kind(id: &str) -> Option<usize> { KINDS.iter().position(|k| k.id == id) }
 
@@ -87,7 +89,7 @@ pub fn kind(id: &str) -> Option<usize> { KINDS.iter().position(|k| k.id == id) }
 pub struct States {
     pub apps: apps::State, pub battery: battery::State, pub calendar: calendar::State, pub cpu: cpu::State, pub drives: drives::State, pub gpu: gpu::State,
     pub markets: markets::State, pub media: media::State, pub mem: mem::State, pub network: network::State, pub notes: notes::State,
-    pub praytimes: praytimes::State, pub qibla: qibla::State, pub timer: timer::State, pub todo: todo::State, pub weather: weather::State, pub world: world::State,
+    pub power: power::State, pub praytimes: praytimes::State, pub qibla: qibla::State, pub timer: timer::State, pub todo: todo::State, pub weather: weather::State, pub world: world::State,
 }
 
 #[cfg(test)]
@@ -96,7 +98,7 @@ mod tests {
     #[test]
     fn kinds_match_their_constants() {
         for (i, id) in [(PRAYER, "prayer"), (CPU, "cpu"), (MEM, "mem"), (GPU, "gpu"), (APPS, "apps"), (NET, "net"), (DRIVES, "drives"), (WEATHER, "weather"), (CALENDAR, "calendar"),
-            (NOTES, "notes"), (TODO, "todo"), (QIBLA, "qibla"), (TIMER, "timer"), (WORLD, "world"), (MARKETS, "markets"), (MEDIA, "media"), (BATTERY, "battery")] {
+            (NOTES, "notes"), (TODO, "todo"), (QIBLA, "qibla"), (TIMER, "timer"), (WORLD, "world"), (MARKETS, "markets"), (MEDIA, "media"), (BATTERY, "battery"), (POWER, "power")] {
             assert_eq!(KINDS[i].id, id);
             assert_eq!(kind(id), Some(i));
         }

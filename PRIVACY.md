@@ -1,6 +1,6 @@
 # Privacy policy for Sidebar Dock
 
-Last changed: 19 December 2026 (version 0.8.0)
+Last changed: 21 December 2026 (version 0.9.1)
 
 Sidebar Dock runs on your PC. It has no accounts, no ads, no tracking, no analytics and no telemetry. It never sends anything to the developer.
 
@@ -8,7 +8,7 @@ Out of the box it does not use the internet at all. A few features go online, an
 
 ## What it reads on your PC
 
-To draw its meters, Sidebar Dock reads processor, memory, graphics, network, drive, battery and running-app figures from Windows. These are shown on screen and kept in memory only while the program runs. They are never saved or sent anywhere.
+To draw its meters, Sidebar Dock reads processor, memory, graphics, network, drive, battery, power plan and running-app figures from Windows. These are shown on screen and kept in memory only while the program runs. They are never saved or sent anywhere.
 
 The **Now playing** widget reads what Windows reports about the app that is playing (such as the song title and artist), and its buttons ask that app to play, pause or skip. This happens on your PC only.
 
@@ -68,7 +68,7 @@ Every request names the program to the server it goes to, as "SidebarDock", usua
 
 ### Nothing else
 
-Notes, to-do items, timers, world clocks, Qibla and sun, battery and Now playing never go online. Prayer times, the city list and the Hijri calendar work on your PC with no internet connection.
+Notes, to-do items, timers, world clocks, Qibla and sun, battery, power plan and Now playing never go online. Prayer times, the city list and the Hijri calendar work on your PC with no internet connection.
 
 Some settings have links, such as "Get a free Finnhub key" or a service's name under its data. Clicking one opens the page in your web browser; Sidebar Dock itself sends nothing.
 

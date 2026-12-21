@@ -35,6 +35,7 @@ These are off until you add them in **Settings > Widgets**:
 | **Markets** | A short watchlist of currencies, crypto coins and shares, with the day's change and a trend line |
 | **Now playing** | What any app is playing, with previous, play/pause and next |
 | **Battery** | How full it is, whether it is charging, and how long it will last |
+| **Power plan** | Switch between your Windows power plans, including any you have made, with one click |
 
 Click a widget's name in **Settings > Widgets** to add it to the dock or take it off. Widgets with their own settings, such as Weather or Markets, show them on the settings page while they are on the dock.
 
@@ -42,8 +43,11 @@ Click a widget's name in **Settings > Widgets** to add it to the dock or take it
 
 Widgets sit on a grid of one to four columns. Each comes in three sizes: small (one column), medium (two columns) and large (two columns, taller, with more detail). On a one-column bar every widget is small.
 
+- **Move a widget:** drag it by any part that is not a button, and drop it where you want it: on another widget, or in an empty space such as the free column beside a small one.
+- **Resize a widget:** drag its edges, as you would a window's. A side edge makes it narrow (one column) or wide; the bottom edge makes it shorter or taller; a bottom corner does both. The edge lights up when you can grab it.
+- **Right-click a widget** to choose its size, move it to the top, or hide it.
 - **Change the number of columns:** drag the bar's inner edge, or use **Settings > Position > Width**.
-- **Arrange:** click **Arrange widgets** at the bottom of **Settings > Widgets**. Then drag a widget to move it, drag its corner to resize it, or right-click it to choose a size, move it to the top, or hide it.
+- **Arrange widgets** (at the bottom of **Settings > Widgets**) outlines every widget and shows its place in the order.
 
 ### Three ways to place it
 
@@ -92,7 +96,7 @@ The program is not code-signed, so Windows may warn about an unknown publisher t
 | Open settings | Click the gear |
 | Change the mode | Click the icon beside the gear, or right-click the dock |
 | Add or remove a widget | **Settings > Widgets**, then click its name |
-| Move or resize widgets | **Settings > Widgets > Arrange widgets** |
+| Move or resize widgets | Drag a widget to move it; drag its edges to resize it |
 | Change the number of columns | Drag the bar's inner edge, or **Settings > Position > Width** |
 | Sort apps | Click **CPU** or **Memory** above the list |
 | End an app | Click **×** on its row, then **End** |
@@ -134,7 +138,7 @@ Measured on a Ryzen 7 5800X (16 threads), as a share of the whole processor:
 | Memory | about 35 MB |
 | Processor, animation off | about 0.15% |
 | Processor, animation on | about 0.2% |
-| Processor, all 17 widgets on a three-column bar, animation on | about 0.4% |
+| Processor, 17 widgets on a three-column bar, animation on | about 0.4% |
 
 Most readings update every second or two. Sampling and drawing stop while a full-screen app covers the dock.
 
@@ -150,7 +154,7 @@ Sidebar Dock has no accounts, no ads, no tracking and no analytics. Out of the b
 | **Markets** | Your watchlist's symbols to api.frankfurter.dev (currencies), api.coingecko.com (crypto), and finnhub.io or api.twelvedata.com (shares, with your own key) | Every few minutes while the widget is on the dock |
 | **Fonts** | A font's name to fonts.googleapis.com, and the file from fonts.gstatic.com | Once, when you pick a font that is not on your PC |
 
-Nothing else goes online. Notes, to-do items, timers, world clocks, Qibla, battery and Now playing stay on your PC. If you turn on **Detect location**, your position comes from Windows and stays on your PC, unless you add Weather, which sends it rounded as above.
+Nothing else goes online. Notes, to-do items, timers, world clocks, Qibla, battery, power plan and Now playing stay on your PC. If you turn on **Detect location**, your position comes from Windows and stays on your PC, unless you add Weather, which sends it rounded as above.
 
 Settings, including your notes, to-do items, the calendar address, a markets key and the widget layout, are stored in `%USERPROFILE%\.sidebardock\settings.ini`. Downloaded fonts are kept in `%USERPROFILE%\.sidebardock\fonts`. Both are kept after uninstalling, so a reinstall restores them. **Reset settings** deletes them, except your notes and to-do list, which it keeps. See the full [privacy policy](PRIVACY.md).
 
@@ -222,8 +226,8 @@ A missing translation falls back to English. To correct one, edit the line in th
 Raise `version` in `Cargo.toml`, commit, then tag and push:
 
 ```powershell
-git tag v0.8.0
-git push origin v0.8.0
+git tag v0.9.1
+git push origin v0.9.1
 ```
 
 The workflow refreshes `assets/contributors.txt` from GitHub's public contributors list (shown at the bottom of the settings screen), tests and builds the program, makes a GitHub release with `SidebarDock.exe` and `SidebarDock.msix`, and submits the package to the Microsoft Store once the Store settings are filled in. Its header lists them.
@@ -234,6 +238,7 @@ To build the Store package by hand: `.\packaging\build-msix.ps1 -IdentityName <n
 
 - Built and tested on Windows 11. Windows 10 is untested.
 - Prayer times assume the chosen city is in your PC's own time zone.
+- The Power plan widget switches plans; making, changing and deleting them is done in Windows, which its links open. Many newer laptops have only the Balanced plan and use Windows' power mode instead; there the widget links to that setting.
 - Share prices in Markets need your own free key from Finnhub or Twelve Data. The share services have not yet been tested with a real key.
 - Chinese and Japanese Google fonts are too large to download, so Windows fonts are offered instead.
 - The calendar reads events but cannot add them. Events with unusual repeat rules show only their first occurrence.

@@ -291,6 +291,10 @@ pub fn install() -> std::result::Result<PathBuf, String> {
     }
     Ok(to)
 }
+/// Keeps the version in Windows' list of apps right when the installed program was replaced by a newer one.
+pub fn refresh_version() {
+    if !packaged() && is_installed() { let _ = put(UNINST, w!("DisplayVersion"), env!("CARGO_PKG_VERSION")); }
+}
 pub fn uninstall() {
     set_autostart(false);
     unsafe { let _ = RegDeleteTreeW(HKEY_CURRENT_USER, UNINST); }
