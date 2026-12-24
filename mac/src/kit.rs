@@ -37,7 +37,7 @@ impl Area {
     pub fn has(&self, x: f64, y: f64) -> bool { x >= self.left && x < self.right && y >= self.top && y < self.bottom }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub struct Screen { pub all: Area, pub work: Area }
+pub struct Screen { pub all: Area, pub work: Area, pub id: u32 }
 /// The main screen's height, which macOS' upward-running coordinates start from.
 fn base() -> f64 {
     unsafe {
@@ -56,7 +56,7 @@ pub fn screens() -> Vec<Screen> {
     pool(|| unsafe {
         let s: Id = msg_send![class!(NSScreen), screens];
         let n: usize = msg_send![s, count];
-        let mut v: Vec<Screen> = (0..n).map(|i| { let m: Id = msg_send![s, objectAtIndex: i]; let (f, k): (Rect, Rect) = (msg_send![m, frame], msg_send![m, visibleFrame]); Screen { all: area_of(f), work: area_of(k) } }).collect();
+        let mut v: Vec<Screen> = (0..n).map(|i| { let m: Id = msg_send![s, objectAtIndex: i]; let (f, k): (Rect, Rect) = (msg_send![m, frame], msg_send![m, visibleFrame]); let d: Id = msg_send![m, deviceDescription]; Screen { all: area_of(f), work: area_of(k), id: number_of(get(d as Ref, "NSScreenNumber")).unwrap_or(0.0) as u32 } }).collect();
         v.sort_by(|a, b| a.all.left.total_cmp(&b.all.left).then(a.all.top.total_cmp(&b.all.top)));
         v
     })

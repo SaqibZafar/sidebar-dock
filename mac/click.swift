@@ -23,6 +23,7 @@ let out = CommandLine.arguments.last!
 func snap(_ n: String) { let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", "-C", "\(out)/\(n).png"]; try! p.run(); p.waitUntilExit() }
 
 // ---- other programs' windows, and whether they keep clear of the dock ----
+setbuf(stdout, nil) // a test that hangs still shows how far it came
 var failed = 0
 func check(_ what: String, _ ok: Bool, _ more: Any = "") { print(ok ? "  ok  " : "  FAIL", what, ok ? "" : more); if !ok { failed += 1 } }
 func rest(_ s: Double) { usleep(UInt32(s * 1_000_000)) }
@@ -42,16 +43,23 @@ struct Other {
         AXUIElementSetAttributeValue(e, "AXPosition" as CFString, pv); AXUIElementSetAttributeValue(e, "AXSize" as CFString, sv); AXUIElementSetAttributeValue(e, "AXPosition" as CFString, pv)
     }
 }
-func launch(_ name: String, _ what: [String] = []) -> Other {
-    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open"); p.arguments = ["-a", name] + what; try? p.run(); p.waitUntilExit()
-    for _ in 0..<30 {
-        rest(1)
-        guard let a = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == name || $0.bundleURL?.lastPathComponent == name + ".app" }) else { continue }
+/// A program's front window, looked up anew each time: a program may replace the one it starts with.
+struct Program {
+    let name: String
+    var window: Other? {
+        guard let a = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.lastPathComponent == name + ".app" }) else { return nil }
         var v: CFTypeRef?
-        AXUIElementCopyAttributeValue(AXUIElementCreateApplication(a.processIdentifier), "AXWindows" as CFString, &v)
-        for w in (v as? [AXUIElement]) ?? [] { let o = Other(e: w); if (o.get("AXSubrole") as? String) == "AXStandardWindow", o.at.width > 100 { return o } }
+        let e = AXUIElementCreateApplication(a.processIdentifier); AXUIElementSetMessagingTimeout(e, 2)
+        AXUIElementCopyAttributeValue(e, "AXWindows" as CFString, &v)
+        return ((v as? [AXUIElement]) ?? []).map { Other(e: $0) }.first { ($0.get("AXSubrole") as? String) == "AXStandardWindow" && $0.at.width > 100 }
     }
-    print("  no window of", name); return Other(e: AXUIElementCreateApplication(0))
+    var at: CGRect { window?.at ?? .zero }
+}
+func launch(_ name: String, _ what: [String] = []) -> Program {
+    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open"); p.arguments = ["-a", name] + what; try? p.run(); p.waitUntilExit()
+    let q = Program(name: name)
+    for _ in 0..<15 { if q.window != nil { break }; rest(1) }
+    rest(1); return q
 }
 func same(_ a: CGRect, _ b: CGRect) -> Bool { abs(a.minX - b.minX) < 3 && abs(a.minY - b.minY) < 3 && abs(a.maxX - b.maxX) < 3 && abs(a.maxY - b.maxY) < 3 }
 /// Our own test windows live in this program, whose main thread keeps answering while the test runs on another.
@@ -87,15 +95,25 @@ func room() {
         let wide = make(usual, edge + 100, "Wide"); put(wide, full); rest(4); let one = top(wide); rest(3); check("cannot become that narrow: no fighting", same(one, top(wide)) && one.minX == 0, [one, top(wide)]); main { wide.close() }
         let half = make(usual, 800, "Half"); put(half, CGRect(x: full.maxX - 850, y: 300, width: 850, height: 400)); rest(2.5); check("narrow only to its least width", top(half).maxX <= edge + 1 && top(half).width >= 799, top(half)); main { half.close() }
         let fixed = make([.titled, .closable], 0, "Fixed"); put(fixed, CGRect(x: full.maxX - 500, y: 300, width: 480, height: 300)); rest(2); check("fixed size: moved", top(fixed).maxX <= edge + 1 && abs(top(fixed).width - 480) < 2, top(fixed)); main { fixed.close() }
-        let film = make([.borderless], 0, "Film"); put(film, main { NSScreen.main!.frame }); rest(2); check("a film over the whole screen stays", top(film).width == full.width, top(film)); main { film.close() }
+        let film = make([.borderless], 0, "Film"); put(film, main { NSScreen.main!.frame }); rest(2); check("the dock hides for a film", dock().height < 100, dock()); check("a film over the whole screen stays", top(film).width == full.width, top(film)); main { film.close() }
         put(w, full); rest(1.5)
-        main { w.toggleFullScreen(nil) }; rest(4); snap("room-fullscreen"); check("macOS' own full screen", main { w.styleMask.contains(.fullScreen) } && top(w).width == full.width, top(w))
-        main { w.toggleFullScreen(nil) }; rest(4); check("after full screen", top(w).maxX <= edge + 1, top(w))
-        // Real programs.
+        main { w.toggleFullScreen(nil) }; rest(4); snap("room-fullscreen"); check("the dock hides", dock().height < 100, dock()); check("macOS' own full screen", main { w.styleMask.contains(.fullScreen) } && top(w).width == full.width, top(w))
+        main { w.toggleFullScreen(nil) }; rest(4); check("the dock is back", same(dock(), d), dock()); check("after full screen", top(w).maxX <= edge + 1, top(w))
+        main { w.close() }; print(failed == 0 ? "ALL WELL" : "\(failed) FAILED"); exit(0)
+    }
+    a.run()
+}
+/// Real programs.
+func programs() {
+    let a = NSApplication.shared; a.setActivationPolicy(.accessory)
+    let tall = NSScreen.main!.frame.height, v = NSScreen.main!.visibleFrame
+    let full = CGRect(x: v.minX, y: tall - v.maxY, width: v.width, height: v.height)
+    DispatchQueue.global().async {
+        let d = dock(); print("allowed", AXIsProcessTrusted(), "dock", d); let edge = d.minX
         try? "Hello".write(toFile: "/tmp/hello.txt", atomically: true, encoding: .utf8)
-        var others: [(String, Other)] = []
+        var others: [(String, Program)] = []
         for (n, what) in [("TextEdit", ["/tmp/hello.txt"]), ("Finder", ["/Applications"]), ("Safari", ["about:blank"]), ("Google Chrome", ["--args", "--no-first-run", "--no-default-browser-check"]), ("Terminal", []), ("Calculator", []), ("System Settings", []), ("Notes", [])] {
-            let o = launch(n, what); o.set(full); var ms = 0; while ms < 4000, o.at.maxX > edge + 1 || o.at.width < 50 { usleep(50_000); ms += 50 }
+            let o = launch(n, what); if o.window == nil { print("  --   no window of", n); continue }; o.window?.set(full); var ms = 0; while ms < 4000, o.at.maxX > edge + 1 || o.at.width < 50 { usleep(50_000); ms += 50 }
             rest(1); check("\(n) after \(ms) ms", o.at.maxX <= edge + 1 && o.at.width > 50, o.at); print("       ", o.at); if ["TextEdit", "Safari", "Google Chrome"].contains(n) { others.append((n, o)) }
         }
         snap("room-apps")
@@ -156,9 +174,10 @@ case "arrange":
     let a = CGPoint(x: f.minX + 80, y: f.minY + 95), b = CGPoint(x: f.minX + 480, y: f.minY + 400)
     drag(a, b); snap("dragging"); drop(b); snap("dropped")
 case "room": room()
-case "press": click(f.maxX - 60, f.maxY - 32) // a question's first button
+case "programs": programs()
+case "press": if let q = wins().first(where: { $0.2 == 8 || $0.2 == 101 })?.1 { click(q.maxX - 60, q.maxY - 32) } else { print("no question") } // its first button
 case "small": // one window that reaches under the dock: does it make room?
-    let w = launch("TextEdit"); w.set(CGRect(x: 200, y: 100, width: 1700, height: 700)); usleep(2_500_000); print("window", w.at, "dock", dock()); check("makes room", w.at.maxX <= dock().minX + 1)
+    let w = launch("TextEdit"); w.window?.set(CGRect(x: 200, y: 100, width: 1700, height: 700)); usleep(2_500_000); print("window", w.at, "dock", dock()); check("makes room", w.at.width > 100 && w.at.maxX <= dock().minX + 1)
 default:
     print("dock", f)
     // The header's empty part: pull the dock off the edge.

@@ -15,11 +15,16 @@ impl Room {
         if !self.owns(f) { return 0.0; }
         if self.right { f.right - self.strip.left } else { self.strip.right - f.left }
     }
-    /// The window is mostly on this screen, and is not covering all of it as a full-screen film or game does.
+    /// The window covers the whole screen, menu bar included, as a film or a game does. Where the menu bar and the Dock
+    /// hide by themselves an ordinary large window does so too, so there this can't tell.
+    pub fn whole(&self, f: Area) -> bool {
+        let (a, w) = (self.all, self.work);
+        f.left <= a.left + 1.0 && f.right >= a.right - 1.0 && f.top <= a.top + 1.0 && f.bottom >= a.bottom - 1.0 && (w.top > a.top + 1.0 || w.bottom < a.bottom - 1.0)
+    }
+    /// The window is mostly on this screen, and is not covering all of it.
     fn owns(&self, f: Area) -> bool {
         let a = self.all;
-        let whole = f.left <= a.left + 1.0 && f.right >= a.right - 1.0 && f.top <= a.top + 1.0 && f.bottom >= a.bottom - 1.0;
-        !whole && a.has((f.left + f.right) / 2.0, (f.top + f.bottom) / 2.0)
+        !self.whole(f) && a.has((f.left + f.right) / 2.0, (f.top + f.bottom) / 2.0)
     }
 }
 fn near(a: f64, b: f64, by: f64) -> bool { (a - b).abs() <= by }
@@ -181,6 +186,9 @@ mod tests {
         assert_eq!(fit(a(-100.0, 100.0, 500.0, 600.0), &room(320.0, false)), a(320.0, 100.0, 920.0, 600.0));
         // A film over the whole screen, menu bar included, is left alone.
         assert_eq!(fit(a(0.0, 0.0, 1920.0, 1080.0), &r), a(0.0, 0.0, 1920.0, 1080.0));
+        // Where the menu bar and the Dock hide by themselves, that is just a large window.
+        let all = a(0.0, 0.0, 1920.0, 1080.0);
+        assert_eq!(fit(all, &Room { all, work: all, strip: Area { left: 1600.0, ..all }, right: true }), Area { right: 1600.0, ..all });
     }
     impl Area { fn with(self, left: f64, right: f64) -> Area { Area { left, right, ..self } } }
 

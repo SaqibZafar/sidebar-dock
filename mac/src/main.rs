@@ -61,6 +61,8 @@ pub struct App {
     pub demo: bool,
     /// False while testing: no question about moving windows comes up by itself.
     asks: bool,
+    /// Out of sight while a program fills the screen.
+    hidden: bool,
 }
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Held while the mouse button is down on the header or an edge: moving the dock, or resizing it.
@@ -68,7 +70,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 enum Grip { Move { from: (f64, f64), was: Area, moving: bool }, Left(Area), Right(Area), Bottom(Area) }
 
 /// What background threads send to the main one.
-enum Mail { Data(usize, u32, Result<Vec<u8>, String>), Ip(Option<String>), Icon(String, Vec<u8>, i32) }
+enum Mail { Data(usize, u32, Result<Vec<u8>, String>), Ip(Option<String>), Icon(String, Vec<u8>, i32), Full(bool) }
+/// A program has filled the dock's screen, or no longer does.
+pub fn post_full(on: bool) { post(Mail::Full(on)); }
 pub fn post_icon(name: String, pixels: Vec<u8>, px: i32) { post(Mail::Icon(name, pixels, px)); }
 static MAIL: Mutex<VecDeque<Mail>> = Mutex::new(VecDeque::new());
 fn post(m: Mail) {
@@ -128,7 +132,7 @@ impl App {
             covered: false, snap_to: None, warned: vec![], grip: None, cursor: Pointer::Arrow, shown_on: Area::default(), cards: vec![], shape: None,
             toast_win: NIL, toast_view: NIL, queue: VecDeque::new(), toast: None, tg: None, tray: NIL, sound: NIL, loc_busy: false, loc_at: None, loc_err: None, loc_first: false, loc: NIL,
             th: Theme::default(), ws: Default::default(), arrange: false, drag: None, placed: vec![], view: (0.0, 0.0), win: (sys::windows_light(), sys::windows_contrast()),
-            anim: 0.0, t0: Instant::now(), anim_ms: 0, anim_timer: NIL, toast_timer: NIL, sizing: false, away: false, ticks: 0, demo: false, asks: false, cfg,
+            anim: 0.0, t0: Instant::now(), anim_ms: 0, anim_timer: NIL, toast_timer: NIL, sizing: false, away: false, ticks: 0, demo: false, asks: false, hidden: false, cfg,
         };
         i18n::set(&a.cfg.lang, a.cfg.numerals == 1);
         // A Mac whose graphics card can't be read shows no graphics tile rather than an empty one.
@@ -313,9 +317,19 @@ impl App {
             let _: () = msg_send![self.win_id, setHasShadow: Bool::new(self.cfg.mode == Mode::Window)];
         }
         set_frame(self.win_id, r);
-        unsafe { let _: () = msg_send![self.win_id, orderFrontRegardless]; }
-        mover::set((self.cfg.mode == Mode::Pinned && self.makes_room()).then_some(room::Room { all: m.all, work: k, strip: r, right: self.cfg.right }));
+        let pinned = self.cfg.mode == Mode::Pinned;
+        if !pinned { self.hidden = false; }
+        if !self.hidden { unsafe { let _: () = msg_send![self.win_id, orderFrontRegardless]; } }
+        mover::set(pinned.then_some(mover::Pin { room: room::Room { all: m.all, work: k, strip: r, right: self.cfg.right }, display: m.id, make: self.makes_room() }));
         self.draw();
+    }
+    /// A pinned dock leaves the screen to a full-screen program. Reminders still show over it.
+    fn hide(&mut self, on: bool) {
+        let on = on && self.cfg.mode == Mode::Pinned;
+        if on == self.hidden { return; }
+        self.hidden = on;
+        unsafe { if on { let _: () = msg_send![self.win_id, orderOut: NIL]; } else { let _: () = msg_send![self.win_id, orderFrontRegardless]; } }
+        if !on { self.covered = false; self.away = false; }
     }
     /// Other programs' windows are to keep clear of the pinned dock. On from the start, as on Windows.
     fn makes_room(&self) -> bool { self.kv("mac.room") != Some("0") }
@@ -444,7 +458,11 @@ impl App {
         self.alerts();
         self.ticks += 1;
         // Once for each version: a new one needs the permission anew, as it isn't signed with an Apple account.
-        if self.ticks >= 3 && self.asks && self.cfg.mode == Mode::Pinned && self.makes_room() && !mover::allowed() && self.kv("mac.asked") != Some(VERSION) { self.ask_room(); }
+        if self.ticks >= 3 && self.asks && self.cfg.mode == Mode::Pinned && self.makes_room() && !mover::allowed() && self.kv("mac.asked") != Some(VERSION) {
+            // Not from here: the clock would stand still for as long as the question is open.
+            self.set_kv("mac.asked", VERSION);
+            unsafe { let _: () = msg_send![target(|_| {}), performSelector: sel!(askRoom:), withObject: NIL, afterDelay: 0.0f64]; }
+        }
         if self.note.as_ref().is_some_and(|n| n.1.elapsed().as_secs() >= 5) { self.note = None; }
         // A detected location is refreshed every few hours, in case the Mac has travelled.
         if self.cfg.locate && !self.loc_busy && self.loc_at.is_none_or(|t| t.elapsed().as_secs() > 3 * 3600) { self.locate(); }
@@ -686,6 +704,7 @@ impl App {
         while let Some(m) = MAIL.lock().ok().and_then(|mut q| q.pop_front()) {
             any = true;
             match m {
+                Mail::Full(on) => self.hide(on),
                 Mail::Ip(ip) => { self.public_ip = ip; self.ip_busy = false; if self.public_ip.is_none() { self.note = Some((t("Could not look up the public IP.").into(), Instant::now())); } }
                 Mail::Icon(name, pixels, px) => { let i = self.g.bitmap(&pixels, px as u32); self.names.insert(name.to_lowercase(), (name, i)); }
                 Mail::Data(kind, _, r) if kind == fonts::KIND => { fonts::arrived(self, r); self.tg = None; self.cfg.save(); }
@@ -1015,6 +1034,7 @@ fn callbacks(b: &mut objc2::runtime::ClassBuilder) {
     extern "C-unwind" fn screens(_: *mut AnyObject, _: Sel, _: *mut AnyObject) { with(|a| { a.names.clear(); a.shape = None; a.place() }) }
     extern "C-unwind" fn theme(_: *mut AnyObject, _: Sel, _: *mut AnyObject) { with(|a| { a.win = (sys::windows_light(), sys::windows_contrast()); a.draw() }) }
     extern "C-unwind" fn seen(_: *mut AnyObject, _: Sel, _: *mut AnyObject) { with(|a| { let was = a.away; a.away = a.unseen(); if was && !a.away { a.covered = false; a.draw(); } }) }
+    extern "C-unwind" fn ask_room(_: *mut AnyObject, _: Sel, _: *mut AnyObject) { with(|a| a.ask_room()) }
     extern "C-unwind" fn mail(_: *mut AnyObject, _: Sel, _: *mut AnyObject) {
         with(|a| if a.read_mail() { a.draw(); })
     }
@@ -1033,7 +1053,7 @@ fn callbacks(b: &mut objc2::runtime::ClassBuilder) {
         with(|a| if a.loc_busy { if st == 1 || st == 2 { a.located(Err("Location is off for this app in Windows.".into())) } else if st > 2 { unsafe { let _: () = msg_send![l, startUpdatingLocation]; } } })
     }
     unsafe {
-        for (s, f) in [(sel!(tick:), tick as F), (sel!(anim:), anim), (sel!(toast:), toast), (sel!(tray:), tray), (sel!(screens:), screens), (sel!(theme:), theme), (sel!(seen:), seen), (sel!(mail:), mail), (sel!(locationManagerDidChangeAuthorization:), allowed)] { b.add_method(s, f); }
+        for (s, f) in [(sel!(tick:), tick as F), (sel!(anim:), anim), (sel!(toast:), toast), (sel!(tray:), tray), (sel!(screens:), screens), (sel!(theme:), theme), (sel!(seen:), seen), (sel!(mail:), mail), (sel!(askRoom:), ask_room), (sel!(locationManagerDidChangeAuthorization:), allowed)] { b.add_method(s, f); }
         b.add_method(sel!(locationManager:didUpdateLocations:), found as G);
         b.add_method(sel!(locationManager:didFailWithError:), lost as G);
     }

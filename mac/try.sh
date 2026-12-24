@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the built app on a throwaway build machine and takes pictures of it. Used by the workflow only: it installs and
-# uninstalls the app. Give the part to try: basic, install, widgets, typing, room, permission or media.
+# uninstalls the app. Give the part to try: basic, install, widgets, typing, room, programs, permission or media.
 cd "$(dirname "$0")/.."
 part=$1
 mkdir -p shots; out=$PWD/shots; tmp=$(mktemp -d)
@@ -63,10 +63,10 @@ typing)
   printf "layout=notes:m,todo:m,cpu:m\nlook=1\n" > $cfg/settings.ini
   start; hand typing; grep "^kv" $cfg/settings.ini
   ;;
-room)
-  # Do other programs' windows keep clear of the dock?
+room|programs)
+  # Do other programs' windows keep clear of the dock? First with test windows, then with real programs.
   printf "layout=prayer:m,cpu:m,mem:s\nlook=1\n" > $cfg/settings.ini
-  start; hand room & sleep 1; wait $!
+  start; hand $part
   echo "left running: $(pgrep -l SidebarDock)"
   start; sleep 8; a=$(ps -o time= -p "$(pgrep -x SidebarDock)"); sleep 10; echo "processor time: $a then $(ps -o time= -p "$(pgrep -x SidebarDock)"), ten seconds later"
   ;;
@@ -79,7 +79,7 @@ permission)
   echo 'cdhash H"0123456789012345678901234567890123456789"' | csreq -r- -b "$tmp/old"; put "X'$(xxd -p "$tmp/old" | tr -d '\n')'"; echo "old entry: $(rows)"
   mkdir -p ~/Applications; ditto "$app" "$HOME/Applications/Sidebar Dock.app"
   printf "layout=cpu:m,mem:s\nlook=1\n" > $cfg/settings.ini
-  open -n "$HOME/Applications/Sidebar Dock.app"; sleep 1; seen permission; sleep 7; snap asks; hand windows
+  open -n "$HOME/Applications/Sidebar Dock.app"; sleep 1; seen permission; sleep 9; snap asks; hand windows
   hand press; sleep 4; snap macos-asks; echo "after Continue: $(rows)"
   put NULL; echo "allowed: $(rows)"; pkill -f UniversalAccessAuthWarn; sleep 4
   hand small; snap allowed; pgrep -l SidebarDock

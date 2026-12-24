@@ -32,11 +32,14 @@ extern "C" {
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" { fn CFGetTypeID(r: Ref) -> usize; }
 
-static ROOM: Mutex<Option<Room>> = Mutex::new(None);
+/// Where the dock is pinned, on which display, and whether windows are to make room for it.
+#[derive(Clone, Copy)]
+pub struct Pin { pub room: Room, pub display: u32, pub make: bool }
+static PIN: Mutex<Option<Pin>> = Mutex::new(None);
 static ALLOWED: AtomicBool = AtomicBool::new(false);
 static OWES: AtomicBool = AtomicBool::new(false);
-/// Says where the dock is pinned, or None when windows may have the whole screen: those that were moved then go back.
-pub fn set(r: Option<Room>) { if let Ok(mut g) = ROOM.lock() { *g = r; } }
+/// Says where the dock is pinned, or None when it isn't: windows that were moved then go back.
+pub fn set(p: Option<Pin>) { if let Ok(mut g) = PIN.lock() { *g = p; } }
 /// True when macOS lets this program move other programs' windows.
 pub fn allowed() -> bool { ALLOWED.load(Ordering::Relaxed) }
 /// Has macOS ask the user for the permission. An entry left by an earlier version no longer counts, although its switch
@@ -58,25 +61,48 @@ pub fn start() {
     std::thread::spawn(|| {
         // No answer within this many seconds counts as none, for every program.
         unsafe { if let Some(all) = Cf::own(AXUIElementCreateSystemWide()) { AXUIElementSetMessagingTimeout(all.0, 0.6); } }
-        let (t0, mut keeper, mut asked) = (Instant::now(), Keeper::default(), Instant::now());
+        let (t0, mut keeper, mut asked, mut full) = (Instant::now(), Keeper::default(), Instant::now(), false);
         loop {
-            let room = ROOM.lock().ok().and_then(|g| *g);
+            let pin = PIN.lock().ok().and_then(|g| *g);
+            let room = pin.filter(|p| p.make).map(|p| p.room);
             if asked.elapsed().as_millis() > 1000 { asked = Instant::now(); ALLOWED.store(unsafe { AXIsProcessTrusted() } != 0, Ordering::Relaxed); }
-            if !allowed() || (room.is_none() && !keeper.owes()) {
-                OWES.store(false, Ordering::Relaxed);
-                std::thread::sleep(Duration::from_millis(250));
-                continue;
-            }
-            // While a mouse button is down the user may be moving or resizing a window.
-            if !unsafe { CGEventSourceButtonState(0, 0) } {
-                pool(|| for m in keeper.step(t0.elapsed().as_secs_f64(), room.as_ref(), &windows()) { if !carry_out(&m) { keeper.refused(m.id); } });
-            }
-            OWES.store(keeper.owes(), Ordering::Relaxed);
+            let moves = allowed() && (room.is_some() || keeper.owes());
+            if !moves { OWES.store(false, Ordering::Relaxed); }
+            if !moves && pin.is_none() { full = false; std::thread::sleep(Duration::from_millis(250)); continue; }
+            pool(|| {
+                let list = windows();
+                // The dock gets out of the way of a program that fills the screen, as it does on Windows.
+                let now = pin.is_some_and(|p| full_space(p.display) || list.first().is_some_and(|w| p.room.whole(w.at)));
+                if now != full { full = now; crate::post_full(now); }
+                // While a mouse button is down the user may be moving or resizing a window.
+                if !moves || full || unsafe { CGEventSourceButtonState(0, 0) } { return; }
+                for m in keeper.step(t0.elapsed().as_secs_f64(), room.as_ref(), &list) { if !carry_out(&m) { keeper.refused(m.id); } }
+            });
+            if moves { OWES.store(keeper.owes(), Ordering::Relaxed); }
             std::thread::sleep(Duration::from_millis(if room.is_some() { 150 } else { 60 }));
         }
     });
 }
-/// The ordinary windows on screen that belong to other programs.
+/// The display shows a full-screen Space, one macOS made for a single program or two side by side. There is no public
+/// way to ask; where the private one is missing the answer is no.
+fn full_space(display: u32) -> bool {
+    extern "C" { fn CGDisplayCreateUUIDFromDisplayID(d: u32) -> Ref; fn CFUUIDCreateString(a: Ref, u: Ref) -> Ref; }
+    static F: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
+    let (a, b) = *F.get_or_init(|| unsafe { (libc::dlsym(libc::RTLD_DEFAULT, c"CGSMainConnectionID".as_ptr()) as usize, libc::dlsym(libc::RTLD_DEFAULT, c"CGSCopyManagedDisplaySpaces".as_ptr()) as usize) });
+    if a == 0 || b == 0 { return false; }
+    unsafe {
+        let me: extern "C" fn() -> i32 = std::mem::transmute(a);
+        let spaces: extern "C" fn(i32) -> Ref = std::mem::transmute(b);
+        let Some(l) = Cf::own(spaces(me())) else { return false };
+        let name = Cf::own(CGDisplayCreateUUIDFromDisplayID(display)).and_then(|u| Cf::own(CFUUIDCreateString(std::ptr::null(), u.0))).and_then(|s| text_of(s.0));
+        let n = CFArrayGetCount(l.0);
+        (0..n).map(|i| CFArrayGetValueAtIndex(l.0, i)).any(|d| {
+            // With one set of Spaces for all displays there is a single entry, called "Main".
+            (n == 1 || text_of(get(d, "Display Identifier")) == name) && number_of(get(get(d, "Current Space"), "type")) == Some(4.0)
+        })
+    }
+}
+/// The ordinary windows on screen that belong to other programs, the front one first.
 fn windows() -> Vec<Win> {
     let me = std::process::id() as i32;
     let mut v = vec![];
@@ -149,6 +175,7 @@ mod tests {
     fn lists_windows_and_asks_politely() {
         let v = windows();
         println!("{} windows, allowed {}", v.len(), unsafe { AXIsProcessTrusted() });
+        println!("full screen: {}", crate::kit::screens().iter().any(|s| full_space(s.id)));
         assert!(v.iter().all(|w| w.at.w() >= 100.0 && w.pid > 0));
         // Nothing with this number: refused, not crashed.
         assert!(!carry_out(&Move { id: u32::MAX, pid: std::process::id() as i32, from: Area::default(), to: Area::default() }));
