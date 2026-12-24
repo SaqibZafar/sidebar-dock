@@ -13,10 +13,15 @@ app="$tmp/disk/Sidebar Dock.app"; exe="$app/Contents/MacOS/SidebarDock"
 snap() { screencapture -x "$out/$1.png"; }
 stop() { pkill -x SidebarDock; sleep 1; }
 crash() { if [ -f $cfg/crash.txt ]; then echo "CRASH after $1"; cat $cfg/crash.txt; mv $cfg/crash.txt $cfg/crash-$1.txt; fi; }
-# When no window has appeared after a while, says what the program is waiting for.
-stuck() { if ! swift mac/click.swift windows | grep -q "(3[0-9][0-9]\.0\|(6[0-9][0-9]\.0\|260\.0\|, 3)\|-2147"; then echo "NO WINDOW after $SECONDS s"; sample SidebarDock 1 -file "$out/stuck-$1.txt" >/dev/null 2>&1; grep -A45 "Call graph" "$out/stuck-$1.txt" | cut -c1-150; fi; }
-start() { DOCK_TEST=1 "$exe" "$@" 2>"$out/err.log" & sleep 5; stuck start; }
-hand() { swift mac/click.swift "$@" "$out"; }
+hand() { "$tmp/hand" "$@" "$out"; }
+swiftc mac/click.swift -o "$tmp/hand" 2>/dev/null || echo "no hand"
+# Waits for a window; when none has come after a while, says what the program is waiting for.
+seen() {
+  t=$SECONDS
+  for i in $(seq 30); do hand windows | grep -qE ", [2-9][0-9]{2}\.0, [0-9]{2,3}\.0\), " && { echo "window after $((SECONDS-t)) s"; return; }; sleep 1; done
+  echo "NO WINDOW after $((SECONDS-t)) s"; hand windows; sample SidebarDock 1 -file "$out/stuck-$1.txt" >/dev/null 2>&1; grep -A45 "Call graph" "$out/stuck-$1.txt" | cut -c1-150
+}
+start() { DOCK_TEST=1 "$exe" "$@" 2>"$out/err.log" & sleep 1; seen start; sleep 4; }
 # These machines come with "Reduce transparency" on, which makes frosted glass solid.
 sudo defaults write com.apple.universalaccess reduceTransparency -bool false 2>&1; defaults write com.apple.universalaccess reduceTransparency -bool false 2>&1; killall cfprefsd Dock WindowManager SystemUIServer 2>/dev/null; sleep 2
 hand wallpaper
@@ -24,13 +29,13 @@ hand wallpaper
 case $part in
 basic)
   codesign --verify --strict "$app" && echo "signature whole"
-  start --test-note; snap live-note; sleep 6; snap live
+  start --test-note; snap live-note; sleep 8; snap live
   hand info; hand windows; hand basic
   ps -o rss,%cpu,time -p "$(pgrep -x SidebarDock)"
   ;;
 install)
   # "Install" pressed in the question the first start asks.
-  open -n "$app"; sleep 6; snap first; stuck install; hand install; sleep 6; snap installed
+  open -n "$app"; sleep 1; seen install; sleep 1; snap first; hand install; sleep 6; snap installed
   mine="$HOME/Applications/Sidebar Dock.app/Contents/MacOS/SidebarDock"
   "$mine" --status; plutil -lint ~/Library/LaunchAgents/io.github.saqibzafar.sidebardock.plist; ps -x -o command | grep "[S]idebarDock"
   stop

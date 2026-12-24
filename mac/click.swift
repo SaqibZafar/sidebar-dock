@@ -36,7 +36,7 @@ case "info":
     print("may post events:", CGPreflightPostEventAccess())
 case "windows": for w in wins() { print(w) }
 case "install":
-    print("question", f); click(f.midX, f.minY + 215)
+    print("question", f); snap("question"); click(f.maxX - 60, f.maxY - 32)
     if dock().height == f.height { key(36) }
 case "typing":
     click(f.minX + 160, f.minY + 140); print("notes", wins()); type("Milk, eggs"); key(36); type("Call Ali"); snap("notes"); command(0); command(8); key(124); command(9); command(36); snap("notes-done")

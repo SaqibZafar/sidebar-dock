@@ -18,13 +18,13 @@ pub fn level_desktop() -> isize { unsafe { CGWindowLevelForKey(18) as isize + 1 
 pub fn app() -> Id { unsafe { msg_send![class!(NSApplication), sharedApplication] } }
 /// This program lives in the menu bar and on the screen edge, not in the Dock.
 pub fn start_app() { unsafe { let a = app(); let _: Bool = msg_send![a, setActivationPolicy: 1isize]; } }
-/// Gives questions the app's own picture, straight from its file, so they need not wait for macOS' icon service.
+/// Gives questions the app's own picture, straight from its file.
 pub fn app_icon(file: &std::path::Path) {
     pool(|| unsafe {
         let p = ns(&file.to_string_lossy());
         let i: Id = msg_send![class!(NSImage), alloc];
         let i: Id = msg_send![i, initWithContentsOfFile: p.id()];
-        if !i.is_null() { let _: () = msg_send![app(), setApplicationIconImage: i]; let _: () = msg_send![i, release]; }
+        if !i.is_null() { ICON.store(i, Ordering::Relaxed); }
     })
 }
 
@@ -230,25 +230,80 @@ pub fn menu(items: &[(String, bool)]) -> usize {
     });
     CHOSEN.swap(0, Ordering::Relaxed)
 }
-/// A question with buttons; returns which was pressed, from 0. The first is the one Return presses.
+/// The app's own picture, shown in questions.
+static ICON: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
+/// A question with buttons; returns which was pressed, from 0. Return presses the first, Escape the last.
+/// This is not NSAlert, because that one waits for macOS' icon service, which can take minutes to answer.
 pub fn ask(title: &str, text: &str, buttons: &[&str]) -> usize {
+    static CLS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    extern "C-unwind" fn pressed(_: *mut AnyObject, _: Sel, b: *mut AnyObject) {
+        unsafe { let t: isize = msg_send![b, tag]; let _: () = msg_send![app(), stopModalWithCode: t]; }
+    }
     pool(|| unsafe {
-        let a: Id = msg_send![class!(NSAlert), new];
-        let (t, b) = (ns(title), ns(text));
-        let _: () = msg_send![a, setMessageText: t.id()];
-        let _: () = msg_send![a, setInformativeText: b.id()];
-        for (i, s) in buttons.iter().enumerate() {
+        let c = *CLS.get_or_init(|| {
+            let mut b = ClassBuilder::new(c"SidebarDockAnswer", class!(NSObject)).expect("answer class");
+            b.add_method(sel!(pressed:), pressed as extern "C-unwind" fn(_, _, _));
+            b.register() as *const AnyClass as usize
+        });
+        let me: Id = msg_send![&*(c as *const AnyClass), new];
+        const PAD: f64 = 20.0;
+        const PIC: f64 = 56.0;
+        const WORDS: f64 = 340.0;
+        let rtl = crate::i18n::rtl();
+        let label = |s: &str, bold: bool| -> (Id, f64) {
             let s = ns(s);
-            let k: Id = msg_send![a, addButtonWithTitle: s.id()];
-            // Escape presses the last one, whatever language it is in.
-            if i > 0 && i + 1 == buttons.len() { let esc = ns("\u{1b}"); let _: () = msg_send![k, setKeyEquivalent: esc.id()]; }
+            let l: Id = msg_send![class!(NSTextField), wrappingLabelWithString: s.id()];
+            let f: Id = if bold { msg_send![class!(NSFont), boldSystemFontOfSize: 14.0f64] } else { msg_send![class!(NSFont), systemFontOfSize: 12.0f64] };
+            let _: () = msg_send![l, setFont: f];
+            let _: () = msg_send![l, setSelectable: Bool::NO];
+            if rtl { let _: () = msg_send![l, setBaseWritingDirection: 1isize]; let _: () = msg_send![l, setAlignment: 1isize]; }
+            let z: Extent = msg_send![l, sizeThatFits: Extent { w: WORDS, h: 10000.0 }];
+            (l, z.h.ceil())
+        };
+        let ((t, th), (b, bh)) = (label(title, true), label(text, false));
+        let keys: Vec<(Id, f64)> = buttons.iter().enumerate().map(|(i, s)| {
+            let s = ns(s);
+            let k: Id = msg_send![class!(NSButton), buttonWithTitle: s.id(), target: me, action: sel!(pressed:)];
+            let _: () = msg_send![k, setTag: i as isize];
+            let key = if i == 0 { Some("\r") } else if i + 1 == buttons.len() { Some("\u{1b}") } else { None };
+            if let Some(key) = key { let key = ns(key); let _: () = msg_send![k, setKeyEquivalent: key.id()]; }
+            let z: Extent = msg_send![k, fittingSize];
+            (k, (z.w + 12.0).max(84.0).ceil())
+        }).collect();
+        let row: f64 = keys.iter().map(|k| k.1 + 8.0).sum::<f64>() - 8.0;
+        let w = (PAD * 3.0 + PIC + WORDS).max(row + PAD * 2.0);
+        let top = (th + 8.0 + bh).max(PIC);
+        let h = PAD + top + PAD + 32.0 + PAD - 4.0;
+        // Titled, so that it looks and takes the keyboard as a window of the system does; the bar itself stays empty.
+        let p: Id = msg_send![class!(NSPanel), alloc];
+        let p: Id = msg_send![p, initWithContentRect: rect(0.0, 0.0, w, h), styleMask: 1usize, backing: 2usize, defer: Bool::NO];
+        let _: () = msg_send![p, setReleasedWhenClosed: Bool::NO];
+        let _: () = msg_send![p, setHidesOnDeactivate: Bool::NO];
+        let name = ns("Sidebar Dock");
+        let _: () = msg_send![p, setTitle: name.id()];
+        let v: Id = msg_send![p, contentView];
+        let put = |o: Id, x: f64, y: f64, ow: f64, oh: f64| {
+            let _: () = msg_send![o, setFrame: rect(if rtl { w - x - ow } else { x }, y, ow, oh)];
+            let _: () = msg_send![v, addSubview: o];
+        };
+        let icon = ICON.load(Ordering::Relaxed);
+        if !icon.is_null() {
+            let i: Id = msg_send![class!(NSImageView), imageViewWithImage: icon];
+            put(i, PAD, h - PAD - PIC, PIC, PIC);
         }
-        let w: Id = msg_send![a, window];
-        let _: () = msg_send![w, setLevel: LEVEL_POPUP];
+        put(t, PAD * 2.0 + PIC, h - PAD - th, WORDS, th);
+        put(b, PAD * 2.0 + PIC, h - PAD - th - 8.0 - bh, WORDS, bh);
+        let mut x = w - PAD;
+        for (k, kw) in &keys { put(*k, x - kw, PAD - 4.0, *kw, 32.0); x -= kw + 8.0; }
+        let _: () = msg_send![p, setLevel: LEVEL_POPUP];
+        let _: () = msg_send![p, center];
         let _: () = msg_send![app(), activateIgnoringOtherApps: Bool::YES];
-        let r: isize = msg_send![a, runModal];
-        let _: () = msg_send![a, release];
-        (r - 1000).max(0) as usize
+        let r: isize = msg_send![app(), runModalForWindow: p];
+        let _: () = msg_send![p, orderOut: NIL];
+        let _: () = msg_send![p, release];
+        let _: () = msg_send![me, release];
+        // Closed in some other way counts as the last button, which never does anything.
+        if r >= 0 && (r as usize) < buttons.len() { r as usize } else { buttons.len() - 1 }
     })
 }
 
