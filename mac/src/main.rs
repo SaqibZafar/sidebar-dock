@@ -1190,6 +1190,7 @@ fn main() {
             return;
         }
         "--uninstall" => { close_other(lock); sys::uninstall(); return; }
+        "--ask" => { mover::prompt(); std::thread::sleep(std::time::Duration::from_secs(3)); return; }
         "--status" => { println!("installed={} autostart={}", sys::is_installed(), sys::autostart()); return; }
         "--wait" => std::thread::sleep(std::time::Duration::from_millis(800)), // started by the copy that just installed us
         _ => {}

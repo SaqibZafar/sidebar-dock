@@ -53,6 +53,10 @@ fn trusted() -> bool {
 pub fn request(id: &str) {
     if unsafe { AXIsProcessTrusted() } != 0 { return; }
     let _ = run("/usr/bin/tccutil", &["reset", "Accessibility", id]);
+    prompt();
+}
+/// Brings up macOS' own question, which also puts the app on the list in System Settings.
+pub fn prompt() {
     unsafe { let k = Cf::str("AXTrustedCheckOptionPrompt"); let d = Cf::dict(&[(k.0, kCFBooleanTrue)]); AXIsProcessTrustedWithOptions(d.0); }
 }
 /// Puts the windows back before the dock closes, for as long as a user would wait.

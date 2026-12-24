@@ -58,7 +58,7 @@ struct Program {
 func launch(_ name: String, _ what: [String] = []) -> Program {
     let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open"); p.arguments = ["-a", name] + what; try? p.run() // not waited for: macOS checks a large program for a long time before its first start
     let q = Program(name: name)
-    for _ in 0..<(name == "Google Chrome" ? 70 : 20) { if q.window != nil { break }; rest(1) }
+    for _ in 0..<(name == "Google Chrome" ? 70 : 40) { if q.window != nil { break }; rest(1) }
     rest(1); return q
 }
 func same(_ a: CGRect, _ b: CGRect) -> Bool { abs(a.minX - b.minX) < 3 && abs(a.minY - b.minY) < 3 && abs(a.maxX - b.maxX) < 3 && abs(a.maxY - b.maxY) < 3 }
@@ -98,7 +98,8 @@ func room() {
         let film = make([.borderless], 0, "Film"); put(film, main { NSScreen.main!.frame }); rest(2); check("the dock hides for a film", dock().height < 100, dock()); check("a film over the whole screen stays", top(film).width == full.width, top(film)); main { film.close() }
         put(w, full); rest(1.5)
         main { w.toggleFullScreen(nil) }; for _ in 0..<20 { rest(1); if dock().height < 100 { break } }; rest(2); snap("room-fullscreen"); check("the dock hides", dock().height < 100, dock()); check("macOS' own full screen", main { w.styleMask.contains(.fullScreen) } && top(w).width == full.width, top(w))
-        main { w.toggleFullScreen(nil) }; for _ in 0..<20 { rest(1); if dock().height > 100 { break } }; rest(3); check("the dock is back", same(dock(), d), dock()); check("after full screen", top(w).maxX <= edge + 1, top(w))
+        // Asked again when macOS was still busy with going in.
+        for _ in 0..<4 { if main({ w.styleMask.contains(.fullScreen) }) { main { w.toggleFullScreen(nil) } }; for _ in 0..<10 { rest(1); if dock().height > 100 { break } } }; rest(3); check("the dock is back", same(dock(), d), dock()); check("after full screen", top(w).maxX <= edge + 1, top(w))
         main { w.close() }; print(failed == 0 ? "ALL WELL" : "\(failed) FAILED"); exit(0)
     }
     a.run()
@@ -126,7 +127,7 @@ func programs() {
         for (n, o) in others { check("pinned again: \(n)", o.at.maxX <= dock().minX + 1, o.at) }
         h = dock(); drag(CGPoint(x: h.minX + 60, y: h.minY + 8), CGPoint(x: 5, y: 300)); drop(CGPoint(x: 5, y: 300)); rest(3); snap("room-left"); h = dock()
         check("the dock is on the left", h.minX < 2, h); for (n, o) in others { check("left edge: \(n)", o.at.minX >= h.maxX - 1 && o.at.maxX > full.maxX - 14, o.at) }
-        right(h.minX + 60, h.minY + 8); snap("room-menu"); key(126); key(126); key(36); rest(3); snap("room-gone")
+        right(h.minX + 60, h.minY + 8); snap("room-menu"); click(h.minX + 130, h.minY + 145); rest(3); snap("room-gone")
         check("the dock has quit", dock().height < 100, dock()); for (n, o) in others { check("no dock: \(n) is full again", o.at.minX < 14 && o.at.maxX > full.maxX - 14, o.at) }
         print(failed == 0 ? "ALL WELL" : "\(failed) FAILED"); exit(0)
     }
