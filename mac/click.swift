@@ -41,9 +41,9 @@ case "install":
 case "typing":
     click(f.minX + 160, f.minY + 140); print("notes", wins()); type("Milk, eggs"); key(36); type("Call Ali"); snap("notes"); command(0); command(8); key(124); command(9); command(36); snap("notes-done")
     // Settings, Font: the searchable list.
-    click(f.minX + 292, f.minY + 21); snap("settings"); click(f.minX + 260, f.minY + 533); snap("fonts"); type("georg"); snap("fonts-search"); key(36); snap("fonts-done")
-    click(f.minX + 260, f.minY + 503); snap("languages"); key(53)
-    click(f.minX + 260, f.minY + 533); print("list open", wins()); click(500, 500); usleep(500_000); print("after a click elsewhere", wins())
+    click(f.minX + 292, f.minY + 21); snap("settings"); click(f.minX + 260, f.minY + 567); snap("fonts"); type("georg"); snap("fonts-search"); key(36); snap("fonts-done")
+    click(f.minX + 260, f.minY + 535); snap("languages"); key(53)
+    click(f.minX + 260, f.minY + 567); print("list open", wins()); click(500, 500); usleep(500_000); print("after a click elsewhere", wins())
 case "play": key(49)
 case "media": click(f.midX, f.minY + 203); usleep(2_500_000); snap("after-press"); click(f.midX, f.minY + 203); usleep(2_500_000); snap("after-press-2")
 case "glass":
