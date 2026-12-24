@@ -42,22 +42,21 @@ static OWES: AtomicBool = AtomicBool::new(false);
 pub fn set(p: Option<Pin>) { if let Ok(mut g) = PIN.lock() { *g = p; } }
 /// True when macOS lets this program move other programs' windows.
 pub fn allowed() -> bool { ALLOWED.load(Ordering::Relaxed) }
-/// Asks macOS, and when that says no, tries: the answer can lag behind the switch in System Settings.
-fn trusted() -> bool {
-    if unsafe { AXIsProcessTrusted() } != 0 { return true; }
-    let Some(all) = (unsafe { Cf::own(AXUIElementCreateSystemWide()) }) else { return false };
-    attr(&all, "AXFocusedApplication").is_some()
-}
 /// Has macOS ask the user for the permission. An entry left by an earlier version no longer counts, although its switch
 /// in System Settings still looks on, so it is removed first.
 pub fn request(id: &str) {
     if unsafe { AXIsProcessTrusted() } != 0 { return; }
     let _ = run("/usr/bin/tccutil", &["reset", "Accessibility", id]);
-    prompt();
-}
-/// Brings up macOS' own question, which also puts the app on the list in System Settings.
-pub fn prompt() {
+    // macOS' own question, which also puts the app on the list in System Settings.
     unsafe { let k = Cf::str("AXTrustedCheckOptionPrompt"); let d = Cf::dict(&[(k.0, kCFBooleanTrue)]); AXIsProcessTrustedWithOptions(d.0); }
+    // The question is shown by a program of macOS' own. When it does not turn up, the page in System Settings is opened.
+    std::thread::spawn(|| {
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(500));
+            if allowed() || pool(|| listed(1000)).iter().any(|w| crate::data::path_of(w.pid as u32).to_lowercase().contains("universalaccessauthwarn")) { return; }
+        }
+        open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");
+    });
 }
 /// Puts the windows back before the dock closes, for as long as a user would wait.
 pub fn leave() {
@@ -67,7 +66,7 @@ pub fn leave() {
 }
 
 pub fn start() {
-    ALLOWED.store(trusted(), Ordering::Relaxed);
+    ALLOWED.store(unsafe { AXIsProcessTrusted() } != 0, Ordering::Relaxed);
     std::thread::spawn(|| {
         // No answer within this many seconds counts as none, for every program.
         unsafe { if let Some(all) = Cf::own(AXUIElementCreateSystemWide()) { AXUIElementSetMessagingTimeout(all.0, 0.6); } }
@@ -75,7 +74,7 @@ pub fn start() {
         loop {
             let pin = PIN.lock().ok().and_then(|g| *g);
             let room = pin.filter(|p| p.make).map(|p| p.room);
-            if asked.elapsed().as_millis() > 1000 { asked = Instant::now(); ALLOWED.store(trusted(), Ordering::Relaxed); }
+            if asked.elapsed().as_millis() > 1000 { asked = Instant::now(); ALLOWED.store(unsafe { AXIsProcessTrusted() } != 0, Ordering::Relaxed); }
             let moves = allowed() && (room.is_some() || keeper.owes());
             if !moves { OWES.store(false, Ordering::Relaxed); }
             if !moves && pin.is_none() { full = false; std::thread::sleep(Duration::from_millis(250)); continue; }
@@ -113,7 +112,9 @@ fn full_space(display: u32) -> bool {
     }
 }
 /// The ordinary windows on screen that belong to other programs, the front one first.
-fn windows() -> Vec<Win> {
+fn windows() -> Vec<Win> { listed(0) }
+/// The same, with those floating up to this level.
+fn listed(up_to: i32) -> Vec<Win> {
     let me = std::process::id() as i32;
     let mut v = vec![];
     unsafe {
@@ -123,7 +124,7 @@ fn windows() -> Vec<Win> {
         for i in 0..CFArrayGetCount(l.0) {
             let d = CFArrayGetValueAtIndex(l.0, i);
             let num = |k: &Cf| number_of(get_ref(d, k.0));
-            if num(&layer) != Some(0.0) || num(&alpha).is_none_or(|a| a <= 0.01) { continue; }
+            if num(&layer).is_none_or(|l| l < 0.0 || l > up_to as f64) || num(&alpha).is_none_or(|a| a <= 0.01) { continue; }
             let (Some(pid), Some(id)) = (num(&pid), num(&id)) else { continue };
             let b = get_ref(d, bounds.0);
             let mut r = Rect::default();

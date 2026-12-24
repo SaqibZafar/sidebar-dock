@@ -100,7 +100,19 @@ func room() {
         main { w.toggleFullScreen(nil) }; for _ in 0..<20 { rest(1); if dock().height < 100 { break } }; rest(2); snap("room-fullscreen"); check("the dock hides", dock().height < 100, dock()); check("macOS' own full screen", main { w.styleMask.contains(.fullScreen) } && top(w).width == full.width, top(w))
         // Asked again when macOS was still busy with going in.
         for _ in 0..<4 { if main({ w.styleMask.contains(.fullScreen) }) { main { w.toggleFullScreen(nil) } }; for _ in 0..<10 { rest(1); if dock().height > 100 { break } } }; rest(3); check("the dock is back", same(dock(), d), dock()); check("after full screen", top(w).maxX <= edge + 1, top(w))
-        main { w.close() }; print(failed == 0 ? "ALL WELL" : "\(failed) FAILED"); exit(0)
+        print("       mask still full screen:", main { w.styleMask.contains(.fullScreen) }); main { w.close() }; print(failed == 0 ? "ALL WELL" : "\(failed) FAILED"); exit(0)
+    }
+    a.run()
+}
+/// Without the dock: how this machine itself does at going into full screen and out again.
+func full() {
+    let a = NSApplication.shared; a.setActivationPolicy(.regular)
+    let w = NSWindow(contentRect: NSRect(x: 200, y: 300, width: 700, height: 500), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    w.isReleasedWhenClosed = false; w.collectionBehavior = [.fullScreenPrimary]; w.makeKeyAndOrderFront(nil); a.activate(ignoringOtherApps: true)
+    for n in ["WillEnter", "DidEnter", "WillExit", "DidExit"] { NotificationCenter.default.addObserver(forName: .init("NSWindow\(n)FullScreenNotification"), object: w, queue: nil) { _ in print("  no dock:", n, ProcessInfo.processInfo.systemUptime.rounded()) } }
+    DispatchQueue.global().async {
+        rest(2); DispatchQueue.main.sync { w.toggleFullScreen(nil) }; rest(10); DispatchQueue.main.sync { w.toggleFullScreen(nil) }; rest(12)
+        print("  no dock: still in full screen", DispatchQueue.main.sync { w.styleMask.contains(.fullScreen) }, DispatchQueue.main.sync { w.frame }); exit(0)
     }
     a.run()
 }
@@ -118,13 +130,20 @@ func programs() {
             rest(1); check("\(n) after \(ms) ms", o.at.maxX <= edge + 1 && o.at.width > 50, o.at); print("       ", o.at); if ["TextEdit", "Finder", "Safari", "Google Chrome"].contains(n) { others.append((n, o)) }
         }
         snap("room-apps")
+        // A real program into macOS' full screen and out of it.
+        if let s = others.first(where: { $0.0 == "Safari" })?.1 {
+            let go = { (on: Bool) in if let e = s.window?.e { AXUIElementSetAttributeValue(e, "AXFullScreen" as CFString, on as CFBoolean) } }
+            go(true); for _ in 0..<20 { rest(1); if dock().height < 100 { break } }; rest(4); snap("room-safari-full"); check("Safari in full screen: the dock hides", dock().height < 100, dock())
+            for _ in 0..<3 { if dock().height < 100 { go(false); for _ in 0..<10 { rest(1); if dock().height > 100 { break } } } }; rest(3)
+            check("Safari out of full screen: the dock is back", same(dock(), d), dock()); check("and Safari keeps clear of it", s.at.width > 50 && s.at.maxX <= edge + 1, s.at)
+        }
         // The dock itself changes: narrower, floating, back at the edge, gone.
         let e = CGPoint(x: d.minX + 2, y: d.midY); drag(e, CGPoint(x: e.x + 150, y: e.y)); drop(CGPoint(x: e.x + 150, y: e.y)); rest(2.5)
         for (n, o) in others { check("narrower dock: \(n)", abs(o.at.maxX - dock().minX) < 14, o.at) }
         var h = dock(); drag(CGPoint(x: h.minX + 60, y: h.minY + 8), CGPoint(x: 400, y: 200)); drop(CGPoint(x: 400, y: 200)); rest(3); snap("room-floating")
         for (n, o) in others { check("floating dock: \(n) is full again", o.at.maxX > full.maxX - 14, o.at) }
         h = dock(); drag(CGPoint(x: h.minX + 60, y: h.minY + 8), CGPoint(x: 1915, y: 300)); drop(CGPoint(x: 1915, y: 300)); rest(3); snap("room-back")
-        for (n, o) in others { check("pinned again: \(n)", o.at.maxX <= dock().minX + 1, o.at) }
+        for (n, o) in others { check("pinned again: \(n)", o.at.width > 50 && o.at.maxX <= dock().minX + 1, o.at) }
         h = dock(); drag(CGPoint(x: h.minX + 60, y: h.minY + 8), CGPoint(x: 5, y: 300)); drop(CGPoint(x: 5, y: 300)); rest(3); snap("room-left"); h = dock()
         check("the dock is on the left", h.minX < 2, h); for (n, o) in others { check("left edge: \(n)", o.at.minX >= h.maxX - 1 && o.at.maxX > full.maxX - 14, o.at) }
         right(h.minX + 60, h.minY + 8); snap("room-menu"); click(h.minX + 130, h.minY + 145); rest(3); snap("room-gone")
@@ -178,6 +197,7 @@ case "room": room()
 case "programs": programs()
 case "press": if let q = wins().first(where: { $0.2 == 8 || $0.2 == 101 })?.1 { click(q.maxX - 60, q.maxY - 32) } else { print("no question") } // its first button
 case "later": if let q = wins().first(where: { $0.2 == 8 || $0.2 == 101 })?.1 { click(q.maxX - 180, q.maxY - 32) } // its second one
+case "full": full()
 case "hint": click(f.minX + 292, f.minY + 21); snap("hint"); click(f.minX + 260, f.minY + 253) // the setting, while the permission is missing
 case "told": DistributedNotificationCenter.default().postNotificationName(.init("com.apple.accessibility.api"), object: nil, deliverImmediately: true); usleep(500_000) // what System Settings says after its switch is used
 case "small": // one window that reaches under the dock: does it make room?

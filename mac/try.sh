@@ -67,6 +67,7 @@ room|programs)
   # Do other programs' windows keep clear of the dock? First with test windows, then with real programs.
   printf "layout=prayer:m,cpu:m,mem:s\nlook=1\n" > $cfg/settings.ini
   sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" 2>/dev/null
+  [ $part = room ] && hand full
   start; hand $part
   echo "left running: $(pgrep -l SidebarDock)"
   start; sleep 8; a=$(ps -o time= -p "$(pgrep -x SidebarDock)"); sleep 10; echo "processor time: $a then $(ps -o time= -p "$(pgrep -x SidebarDock)"), ten seconds later"
@@ -83,13 +84,10 @@ permission)
   printf "layout=cpu:m,mem:s\nlook=1\n" > $cfg/settings.ini
   open -n "$HOME/Applications/Sidebar Dock.app"; sleep 1; seen permission; sleep 9; snap asks; hand windows
   hand later; sleep 2; echo "after Not now: $(rows)"; hand hint; sleep 1; snap asks-again; hand press
-  for i in $(seq 25); do pgrep -f UniversalAccessAuthWarn >/dev/null && break; sleep 1; done; sleep 3; snap macos-asks; echo "after Continue, $i s: $(rows)"
-  tcc() { log show --last 2m --style compact --predicate 'process == "tccd" OR process == "UniversalAccessAuthWarn"' 2>/dev/null | grep -iE "sidebardock|AuthWarn" | grep -iE "accessib|prompt|warn|deny|error" | cut -c1-330 | tail -${1:-14}; }
-  if ! pgrep -f UniversalAccessAuthWarn >/dev/null; then
-    tcc; echo "== a fresh copy asks"; open -n "$HOME/Applications/Sidebar Dock.app" --args --ask; sleep 12; snap fresh-asks; echo "rows: $(rows)"; pgrep -fl UniversalAccessAuthWarn; tcc 8
-    echo "== the dock asks again"; hand hint; sleep 1; hand press; sleep 12; snap third-ask; echo "rows: $(rows)"; pgrep -fl UniversalAccessAuthWarn
-  fi
-  put NULL; hand told; echo "allowed: $(rows)"; pkill -f UniversalAccessAuthWarn; sleep 4
+  for i in $(seq 25); do pgrep -f universalAccessAuthWarn >/dev/null && break; sleep 1; done; sleep 3; snap macos-asks; echo "after Continue, $i s: $(rows)"
+  pgrep -fl universalAccessAuthWarn; sample universalAccessAuthWarn 1 -file "$out/warn.txt" >/dev/null 2>&1; echo "macOS' question waits for its icon: $(grep -c "IconServices" "$out/warn.txt" 2>/dev/null)"
+  sleep 8; snap safety-net; pgrep -l "System Settings"
+  put NULL; hand told; echo "allowed: $(rows)"; pkill -f universalAccessAuthWarn; sleep 4
   hand small; snap allowed; pgrep -l SidebarDock
   ;;
 media)
