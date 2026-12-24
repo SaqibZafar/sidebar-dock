@@ -28,7 +28,8 @@ impl Room {
     }
 }
 fn near(a: f64, b: f64, by: f64) -> bool { (a - b).abs() <= by }
-pub fn same(a: Area, b: Area) -> bool { near(a.left, b.left, 1.5) && near(a.top, b.top, 1.5) && near(a.right, b.right, 1.5) && near(a.bottom, b.bottom, 1.5) }
+fn close(a: Area, b: Area, by: f64) -> bool { near(a.left, b.left, by) && near(a.top, b.top, by) && near(a.right, b.right, by) && near(a.bottom, b.bottom, by) }
+pub fn same(a: Area, b: Area) -> bool { close(a, b, 1.5) }
 /// macOS leaves a small margin around windows it tiles.
 const MARGIN: f64 = 12.0;
 /// Which half or halves of `v` the window fills, as fractions of its width; None when it isn't placed like that.
@@ -76,20 +77,35 @@ pub struct Win { pub id: u32, pub pid: i32, pub at: Area }
 pub struct Move { pub id: u32, pub pid: i32, pub from: Area, pub to: Area }
 
 /// A window the dock has moved: where it was, where it ended up (None until it settles), and the room it was moved
-/// for (None when it was put back).
+/// for (None when it was put back). `from` and `to` are what the latest move was asked to do.
 #[derive(Clone, Copy, Debug)]
-struct Kept { was: Area, got: Option<Area>, at: f64, aside: bool, room: Option<Room> }
+struct Kept { was: Area, got: Option<Area>, at: f64, aside: bool, room: Option<Room>, from: Area, to: Area }
+impl Kept {
+    /// The window's place can be the answer to the move: somewhere from where it was to where it was sent, as when it
+    /// has a least width. If not, the user or the program has moved it since.
+    fn answers(&self, at: Area) -> bool {
+        let within = |v: f64, a: f64, b: f64| v >= a.min(b) - SLACK && v <= a.max(b) + SLACK;
+        within(at.left, self.from.left, self.to.left) && within(at.w(), self.from.w(), self.to.w())
+    }
+}
 #[derive(Clone, Debug)]
 struct Seen {
     last: Area, kept: Option<Kept>, before: Option<Area>, moves: Vec<f64>, rest: f64,
     /// What `kept` was before the latest move, for when that move could not be made, and how often in a row it couldn't.
     undo: Option<Kept>, refusals: u8,
+    /// It has moved since the latest move was asked for.
+    stirred: bool,
 }
 /// Everything known about the windows. `step` is called a few times a second.
 #[derive(Default)]
 pub struct Keeper { map: HashMap<u32, Seen> }
 /// How long a window is given to get where it was told to go; some programs animate.
 const SETTLE: f64 = 0.45;
+/// How far a window may end up from where it was sent; some have sizes that go in steps, such as Terminal's.
+const SLACK: f64 = 24.0;
+/// How often a window that does nothing is asked again, waiting twice as long each time: half a minute in all. A program
+/// that has just started may not listen yet.
+const TRIES: u8 = 6;
 impl Keeper {
     /// True when windows are still waiting to be put back, on screen or not.
     pub fn owes(&self) -> bool { self.map.values().any(|s| s.kept.is_some()) }
@@ -101,38 +117,59 @@ impl Keeper {
     pub fn step(&mut self, now: f64, room: Option<&Room>, wins: &[Win]) -> Vec<Move> {
         let mut out = vec![];
         for w in wins {
-            let s = self.map.entry(w.id).or_insert(Seen { last: Area { left: f64::NAN, ..w.at }, kept: None, before: None, moves: vec![], rest: 0.0, undo: None, refusals: 0 });
+            let s = self.map.entry(w.id).or_insert(Seen { last: Area { left: f64::NAN, ..w.at }, kept: None, before: None, moves: vec![], rest: 0.0, undo: None, refusals: 0, stirred: false });
             // Only a window that has stopped moving is touched.
             let still = same(s.last, w.at);
             s.last = w.at;
-            if !still { s.refusals = 0; continue; }
+            if !still { s.refusals = 0; s.stirred = true; continue; }
             let mut tell = |s: &mut Seen, was: Area, to: Area, aside: bool| {
                 // A program that keeps putting its window back is left alone for a while.
                 s.moves.retain(|t| now - t < 6.0);
                 // One that is to be put back is not forgotten, only tried again later.
                 if s.moves.len() >= 5 { s.moves.clear(); if room.is_some() { s.rest = now + 30.0; s.kept = None; } else { s.rest = now + 3.0; } return; }
                 s.moves.push(now);
+                s.stirred = false;
                 s.undo = s.kept;
-                s.kept = Some(Kept { was, got: None, at: now, aside, room: room.copied() });
+                s.kept = Some(Kept { was, got: None, at: now, aside, room: room.copied(), from: w.at, to });
                 out.push(Move { id: w.id, pid: w.pid, from: w.at, to });
             };
             if now < s.rest { continue; }
             let mut from = w.at;
+            // Moved by someone else just after the dock moved it: seen as if for the first time.
+            if s.kept.is_some_and(|k| k.got.is_none() && now - k.at >= SETTLE && !k.answers(w.at)) { s.kept = None; }
             if let Some(k) = s.kept {
-                let Some(got) = k.got else {
+                let got = if let Some(g) = k.got { g } else {
                     if now - k.at < SETTLE { continue; }
-                    // It would not become that narrow, or cannot be resized at all: move it aside as it is.
-                    if let Some(r) = room.filter(|r| !k.aside && k.room == Some(**r) && r.over(w.at) > 1.0) {
-                        let to = aside(w.at, r);
-                        if !same(to, w.at) { tell(s, k.was, to, true); continue; }
+                    // The dock has changed meanwhile: on with that, from where the window is.
+                    if k.room != room.copied() { w.at } else if let Some(r) = room {
+                        if r.over(w.at) > 1.0 {
+                            // Nothing happened: once more. After that, or when it would not become that narrow, it is
+                            // moved aside as it is.
+                            let deaf = same(w.at, k.from) && !same(k.to, k.from);
+                            let to = aside(w.at, r);
+                            if !k.aside && !(deaf && s.refusals == 0) && !same(to, w.at) { tell(s, k.was, to, true); continue; }
+                            if deaf && s.refusals < TRIES {
+                                if now - k.at >= SETTLE * f64::from(1u32 << s.refusals) {
+                                    s.refusals += 1;
+                                    // Not counted as putting itself back, unless it did move.
+                                    if !s.stirred { s.moves.pop(); }
+                                    tell(s, k.was, k.to, k.aside);
+                                }
+                                continue;
+                            }
+                            // Aside, and yet not where it should be: nudged meanwhile, by too little to tell from an answer.
+                            if !deaf && !same(to, w.at) && s.refusals < TRIES { s.refusals += 1; tell(s, k.was, to, true); continue; }
+                        }
+                        s.kept = Some(Kept { got: Some(w.at), ..k });
+                        continue;
+                    } else {
+                        // Put back, give or take what the program allows: done with it. If nothing happened at all, the
+                        // program may be too busy, and it is tried again for a minute.
+                        let ignored = s.undo.filter(|u| s.refusals < 20 && !close(k.was, w.at, SLACK) && u.got.is_some_and(|g| same(g, w.at)));
+                        if ignored.is_some() { s.refusals += 1; s.rest = now + 3.0; s.moves.clear(); }
+                        s.kept = ignored;
+                        continue;
                     }
-                    if k.room.is_some() { s.kept = Some(Kept { got: Some(w.at), ..k }); continue; }
-                    // Put back, give or take what the program allows: done with it. If nothing happened at all, the
-                    // program may be too busy, and it is tried again for a minute.
-                    let ignored = s.undo.filter(|u| s.refusals < 20 && !same(k.was, w.at) && u.got.is_some_and(|g| same(g, w.at)));
-                    if ignored.is_some() { s.refusals += 1; s.rest = now + 3.0; s.moves.clear(); }
-                    s.kept = ignored;
-                    continue;
                 };
                 if same(got, w.at) {
                     // Where the dock put it. The dock may have changed since, or gone.
@@ -164,7 +201,7 @@ impl Keeper {
     pub fn refused(&mut self, id: u32, now: f64) {
         let Some(s) = self.map.get_mut(&id) else { return };
         s.refusals = s.refusals.saturating_add(1);
-        if s.refusals <= 3 { s.kept = s.undo.take(); s.moves.pop(); s.rest = now + 0.7; }
+        if s.refusals <= TRIES { s.kept = s.undo.take(); s.moves.pop(); s.rest = now + 0.35 * f64::from(1u32 << s.refusals); }
         else if let Some(k) = s.kept.as_mut() { k.got = Some(s.last); k.aside = true; }
     }
 }
@@ -274,12 +311,54 @@ mod tests {
     fn a_stubborn_program_is_left_alone() {
         let (mut k, mut t, r) = (Keeper::default(), 0.0, room(320.0, true));
         let mut n = 0;
-        // It puts itself back every time, for five minutes.
+        // It never does anything, for five minutes: asked a few times at first, then no more.
         while t < 300.0 { n += k.step(t, Some(&r), &[Win { id: 1, pid: 1, at: W }]).len(); t += 0.15; }
-        assert!(n <= 2, "{n}");
+        assert_eq!(n, 1 + TRIES as usize);
         let (mut k, mut n, mut at) = (Keeper::default(), 0, W);
         while t < 600.0 { let m = k.step(t, Some(&r), &[Win { id: 1, pid: 1, at }]); n += m.len(); at = m.first().map_or(W, |m| m.to); t += 0.15; }
         assert!(n <= 60, "{n}");
+    }
+    #[test]
+    fn a_window_made_large_right_after_a_move_makes_room_too() {
+        // As Safari did: it opened a little under the dock and was moved, and filled the screen a moment later.
+        let (r, small) = (room(320.0, true), a(298.0, 40.0, 1622.0, 980.0));
+        for wait in 1..12 {
+            let (mut k, mut t, mut f) = (Keeper::default(), 0.0, Fake { at: small, min: 300.0, fixed: false });
+            play(&mut k, &mut t, Some(&r), &mut f, 0.15 * wait as f64);
+            f.at = W; play(&mut k, &mut t, Some(&r), &mut f, 4.0);
+            assert!(f.at == Area { right: 1600.0, ..W }, "{wait}: {:?}", f.at);
+            play(&mut k, &mut t, None, &mut f, 3.0); assert_eq!(f.at, W, "{wait}");
+            // The other way round: put somewhere out of the way, it stays there, also when the dock goes.
+            let (mut k, mut t, mut f, own) = (Keeper::default(), 0.0, Fake { at: W, min: 300.0, fixed: false }, a(100.0, 100.0, 700.0, 600.0));
+            play(&mut k, &mut t, Some(&r), &mut f, 0.15 * wait as f64);
+            f.at = own; play(&mut k, &mut t, Some(&r), &mut f, 3.0); play(&mut k, &mut t, None, &mut f, 3.0);
+            assert_eq!(f.at, own, "{wait}");
+        }
+    }
+    #[test]
+    fn a_program_that_does_not_listen_yet_is_asked_again() {
+        let r = room(320.0, true);
+        for (from, to) in [(W, Area { right: 1600.0, ..W }), (a(1300.0, 100.0, 1800.0, 600.0), a(1100.0, 100.0, 1600.0, 600.0))] {
+            for deaf in [0.5, 2.0, 5.0, 10.0] {
+                let (mut k, mut t, mut f) = (Keeper::default(), 0.0, Fake { at: from, min: 300.0, fixed: false });
+                while t < deaf { let _ = k.step(t, Some(&r), &[Win { id: 7, pid: 1, at: f.at }]); t += 0.15; }
+                play(&mut k, &mut t, Some(&r), &mut f, 15.0); assert_eq!(f.at, to, "{deaf}");
+                play(&mut k, &mut t, None, &mut f, 3.0); assert_eq!(f.at, from, "{deaf}");
+                // It does what it was told only after a while, all by itself.
+                let (mut k, mut t) = (Keeper::default(), 0.0);
+                while t < deaf { let _ = k.step(t, Some(&r), &[Win { id: 7, pid: 1, at: from }]); t += 0.15; }
+                f.at = to; assert_eq!(play(&mut k, &mut t, Some(&r), &mut f, 40.0), 0, "{deaf}");
+                play(&mut k, &mut t, None, &mut f, 3.0); assert_eq!(f.at, from, "{deaf}");
+            }
+        }
+    }
+    #[test]
+    fn a_nudge_while_the_program_is_not_listening_makes_no_difference() {
+        let (mut k, mut t, r) = (Keeper::default(), 0.0, room(630.0, true));
+        let (one, two) = (a(1310.0, 220.0, 1920.0, 720.0), a(1290.0, 195.0, 1920.0, 695.0));
+        while t < 5.2 { let _ = k.step(t, Some(&r), &[Win { id: 7, pid: 1, at: if t < 2.2 { one } else { two } }]); t += 0.15; }
+        let mut f = Fake { at: two, min: 200.0, fixed: false };
+        play(&mut k, &mut t, Some(&r), &mut f, 15.0); assert!(f.at.right <= 1290.0, "{:?}", f.at);
     }
     #[test]
     fn a_moving_window_is_not_touched() {
@@ -290,7 +369,7 @@ mod tests {
     fn a_window_that_cannot_be_moved_is_soon_left_alone() {
         let (mut k, mut t, r, mut n) = (Keeper::default(), 0.0, room(320.0, true), 0);
         while t < 120.0 { for m in k.step(t, Some(&r), &[Win { id: 1, pid: 1, at: W }]) { n += 1; k.refused(m.id, t); } t += 0.15; }
-        assert_eq!(n, 4);
+        assert_eq!(n, 1 + TRIES as usize);
         // Ready after a second: it is moved after all.
         let (mut k, mut t, mut f) = (Keeper::default(), 0.0, W);
         while t < 5.0 { for m in k.step(t, Some(&r), &[Win { id: 1, pid: 1, at: f }]) { if t < 1.0 { k.refused(m.id, t); } else { f = m.to; } } t += 0.15; }
@@ -323,5 +402,52 @@ mod tests {
         play(&mut k, &mut t, None, &mut f, 3.0); assert_eq!(f.at, W);
         // Closed: nothing is owed.
         play(&mut k, &mut t, Some(&r), &mut f, 3.0); k.forget_all_but(&[].into()); assert!(!k.owes());
+    }
+    /// Windows placed anywhere at any moment, docks that change, programs that don't listen for a while, answer late or
+    /// have sizes in steps: in the end nothing is under the dock, all is at rest, and nothing is owed once it has gone.
+    #[test]
+    fn whatever_happens_no_window_stays_under_the_dock() {
+        fn some(s: &mut u64, n: u64) -> f64 { *s ^= *s << 13; *s ^= *s >> 7; *s ^= *s << 17; (*s % n) as f64 }
+        fn dock(s: &mut u64) -> Room { room([165.0, 320.0, 475.0, 630.0][some(s, 4) as usize], some(s, 2) == 0.0) }
+        fn place(s: &mut u64, min: f64) -> Area {
+            match some(s, 6) as u32 {
+                0 => W, 1 => Area { right: 960.0, ..W }, 2 => Area { left: 960.0, ..W },
+                _ => { let (l, t) = (some(s, 1500), 25.0 + some(s, 300)); let w = (250.0 + some(s, 1920 - l as u64)).min(1920.0 - l).max(min); a(l, t, l + w, t + 500.0) }
+            }
+        }
+        struct World { k: Keeper, t: f64, at: Area, deaf: f64, late: Option<(f64, Area)>, min: f64, steps: bool }
+        impl World {
+            fn run(&mut self, s: &mut u64, r: Option<&Room>, secs: f64) -> usize {
+                let (end, mut n) = (self.t + secs, 0);
+                while self.t < end {
+                    if let Some((_, to)) = self.late.filter(|l| self.t >= l.0) { self.at = to; self.late = None; }
+                    for m in self.k.step(self.t, r, &[Win { id: 1, pid: 1, at: self.at }]) {
+                        n += 1;
+                        if self.t < self.deaf { continue; }
+                        let w = m.to.w().max(self.min);
+                        let to = Area { right: m.to.left + if self.steps { (w / 7.0).floor() * 7.0 } else { w }, ..m.to };
+                        if some(s, 4) == 0.0 { self.late = Some((self.t + some(s, 4) / 10.0, to)); } else { self.at = to; }
+                    }
+                    self.t += 0.15;
+                }
+                n
+            }
+        }
+        for seed in 1..4000u64 {
+            let s = &mut seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let (steps, min) = (some(s, 3) == 0.0, if some(s, 3) == 0.0 { 600.0 } else { 200.0 });
+            let mut r = dock(s);
+            let mut w = World { k: Keeper::default(), t: 0.0, at: place(s, min), deaf: 0.0, late: None, min, steps };
+            for _ in 0..1 + some(s, 6) as u32 {
+                match some(s, 4) as u32 { 0 => r = dock(s), 1 => w.deaf = w.t + some(s, 60) / 10.0, _ => { w.at = place(s, min); w.late = None; } }
+                let secs = some(s, 30) / 10.0;
+                w.run(s, Some(&r), secs);
+            }
+            w.run(s, Some(&r), 45.0);
+            assert!(r.over(w.at) <= 8.0 || w.at.w() > r.free().w(), "{seed}: {:?} under {:?}", w.at, r.strip);
+            assert_eq!(w.run(s, Some(&r), 30.0), 0, "{seed}: does not come to rest");
+            w.run(s, None, 45.0);
+            assert!(!w.k.owes(), "{seed}: still owes");
+        }
     }
 }
