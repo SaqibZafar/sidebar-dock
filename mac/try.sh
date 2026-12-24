@@ -18,10 +18,10 @@ swiftc mac/click.swift -o "$tmp/hand" 2>"$tmp/swift.txt" || { echo "NO HAND"; gr
 # Waits for a window; when none has come after a while, says what the program is waiting for.
 seen() {
   t=$SECONDS
-  for i in $(seq 30); do hand windows | grep -qE ", [2-9][0-9]{2}\.0, [0-9]{2,3}\.0\), " && { echo "window after $((SECONDS-t)) s"; return; }; sleep 1; done
+  for i in $(seq 30); do hand windows | grep -qE ", [1-9][0-9]{2}\.0, [0-9]{2,3}\.0\), " && { echo "window after $((SECONDS-t)) s"; return; }; sleep 1; done
   echo "NO WINDOW after $((SECONDS-t)) s"; hand windows; sample SidebarDock 1 -file "$out/stuck-$1.txt" >/dev/null 2>&1; grep -A45 "Call graph" "$out/stuck-$1.txt" | cut -c1-150
 }
-start() { DOCK_TEST=1 "$exe" "$@" 2>"$out/err.log" & sleep 1; seen start; sleep 4; }
+start() { DOCK_TEST=1 "$exe" "$@" 2>"$out/err.log" & dock=$!; sleep 1; seen start; sleep 4; }
 # These machines come with "Reduce transparency" on, which makes frosted glass solid.
 sudo defaults write com.apple.universalaccess reduceTransparency -bool false 2>&1; defaults write com.apple.universalaccess reduceTransparency -bool false 2>&1; killall cfprefsd Dock WindowManager SystemUIServer 2>/dev/null; sleep 2
 hand wallpaper
@@ -77,7 +77,7 @@ room|programs)
   sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" 2>/dev/null
   [ $part = room ] && hand full
   start; hand $part
-  if [ $part = room ]; then hand term & sleep 9; pkill -x SidebarDock; wait $!; sleep 1; fi
+  if [ $part = room ]; then for i in 1 2 3; do pgrep -x SidebarDock >/dev/null || start; hand term & h=$!; sleep 9; pkill -x SidebarDock; wait $dock; echo "the dock ended with $? (0 is right, 143 is killed)"; wait $h; sleep 1; done; fi
   echo "left running: $(pgrep -l SidebarDock)"
   start; sleep 8; a=$(ps -o time= -p "$(pgrep -x SidebarDock)"); sleep 10; echo "processor time: $a then $(ps -o time= -p "$(pgrep -x SidebarDock)"), ten seconds later"
   ps -M -p "$(pgrep -x SidebarDock)"

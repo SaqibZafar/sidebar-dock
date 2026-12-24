@@ -27,7 +27,7 @@ use objc2::{class, msg_send, sel};
 use os::{ns, pool, Id, NIL};
 pub use os::open_url;
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 use sys::{Cfg, Look, Mode};
@@ -1177,15 +1177,20 @@ fn close_other(lock: &str) {
 }
 /// macOS, or a newer copy of this program, ends it with a signal. It then still puts the other windows back.
 fn quit_when_told() {
+    // A handler and not a blocked signal: macOS has threads of its own by now, and a signal that only some threads
+    // block still ends the program. All the handler may safely do is wake the thread below, through a pipe.
+    static WAKE: AtomicI32 = AtomicI32::new(-1);
+    extern "C" fn told(_: libc::c_int) { unsafe { let e = *libc::__error(); libc::write(WAKE.load(Ordering::Relaxed), b"q".as_ptr() as _, 1); *libc::__error() = e; } }
     unsafe {
-        let mut s: libc::sigset_t = std::mem::zeroed();
-        libc::sigemptyset(&mut s);
-        libc::sigaddset(&mut s, libc::SIGTERM);
-        // Threads made from here on leave the signal to this one, so it comes before any other.
-        libc::pthread_sigmask(libc::SIG_BLOCK, &s, std::ptr::null_mut());
+        let mut ends = [0; 2];
+        if libc::pipe(ends.as_mut_ptr()) != 0 { return; }
+        for e in ends { libc::fcntl(e, libc::F_SETFD, libc::FD_CLOEXEC); }
+        WAKE.store(ends[1], Ordering::Relaxed);
+        libc::signal(libc::SIGTERM, told as extern "C" fn(libc::c_int) as libc::sighandler_t);
         std::thread::spawn(move || {
-            let mut got = 0;
-            if libc::sigwait(&s, &mut got) != 0 { return; }
+            let mut b = 0u8;
+            // Another signal may interrupt the wait.
+            while libc::read(ends[0], &mut b as *mut u8 as _, 1) < 1 { if *libc::__error() != libc::EINTR { return; } }
             if APP.load(Ordering::Relaxed).is_null() { libc::_exit(0); }
             post(Mail::Quit);
             // Should the main thread be stuck, the program ends all the same.
