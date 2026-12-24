@@ -13,7 +13,9 @@ app="$tmp/disk/Sidebar Dock.app"; exe="$app/Contents/MacOS/SidebarDock"
 snap() { screencapture -x "$out/$1.png"; }
 stop() { pkill -x SidebarDock; sleep 1; }
 crash() { if [ -f $cfg/crash.txt ]; then echo "CRASH after $1"; cat $cfg/crash.txt; mv $cfg/crash.txt $cfg/crash-$1.txt; fi; }
-start() { DOCK_TEST=1 "$exe" "$@" 2>"$out/err.log" & sleep 4; }
+# When no window has appeared after a while, says what the program is waiting for.
+stuck() { if ! swift mac/click.swift windows | grep -q "(3[0-9][0-9]\.0\|(6[0-9][0-9]\.0\|260\.0\|, 3)\|-2147"; then echo "NO WINDOW after $SECONDS s"; sample SidebarDock 1 -file "$out/stuck-$1.txt" >/dev/null 2>&1; grep -A45 "Call graph" "$out/stuck-$1.txt" | cut -c1-150; fi; }
+start() { DOCK_TEST=1 "$exe" "$@" 2>"$out/err.log" & sleep 5; stuck start; }
 hand() { swift mac/click.swift "$@" "$out"; }
 hand wallpaper
 
@@ -26,7 +28,7 @@ basic)
   ;;
 install)
   # "Install" pressed in the question the first start asks.
-  open -n "$app"; sleep 6; snap first; hand install; sleep 6; snap installed
+  open -n "$app"; sleep 6; snap first; stuck install; hand install; sleep 6; snap installed
   mine="$HOME/Applications/Sidebar Dock.app/Contents/MacOS/SidebarDock"
   "$mine" --status; plutil -lint ~/Library/LaunchAgents/io.github.saqibzafar.sidebardock.plist; ps -x -o command | grep "[S]idebarDock"
   stop
@@ -44,9 +46,9 @@ widgets)
   draw all "$all\n$city\ncols=4" pin - &
   draw light "$all\n$city\ncols=4\ntheme=1" pin - &
   draw urdu "$all\n$city\ncols=4\nlang=ur" pin - &
-  wait
+  sleep 25; for p in $(pgrep -x SidebarDock); do echo "drawing hangs"; sample $p 1 -file "$out/stuck-$p.txt" >/dev/null 2>&1; grep -A45 "Call graph" "$out/stuck-$p.txt" | cut -c1-150; kill -9 $p; done
   printf "$all\n$city\ncols=4\nlook=1\n" > $cfg/settings.ini
-  start; sleep 5; snap frosted; ps -o rss,%cpu,time -p "$(pgrep -x SidebarDock)"; hand arrange; stop
+  start; sleep 3; snap frosted; hand glass; ps -o rss,%cpu,time -p "$(pgrep -x SidebarDock)"; hand arrange; stop
   printf "$all\n$city\ncols=2\nlook=1\nmode=1\ntheme=1\n" > $cfg/settings.ini
   start; snap glass-desktop
   ;;
@@ -62,9 +64,7 @@ w=wave.open(sys.argv[1],'w'); w.setnchannels(1); w.setsampwidth(2); w.setframera
 w.writeframes(b''.join(struct.pack('<h',int(2000*math.sin(i*.3))) for i in range(8000*120))); w.close()
 P
   afconvert "$tmp/tone.wav" "$tmp/Test Tone.m4a" -f m4af -d aac
-  start; open -a "QuickTime Player" "$tmp/Test Tone.m4a"; sleep 4
-  osascript -e 'tell application "QuickTime Player" to play document 1'; sleep 5; snap playing; hand media
-  osascript -e 'tell application "QuickTime Player" to get playing of document 1'
+  start; open -a "QuickTime Player" "$tmp/Test Tone.m4a"; sleep 5; hand play; sleep 4; snap playing; hand media
   ps -x -o %cpu,rss,command | grep "[o]sascript" | cut -c1-60
   stop; sleep 3; echo "left over: $(pgrep -l osascript)"
   ;;

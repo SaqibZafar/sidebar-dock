@@ -44,7 +44,16 @@ case "typing":
     click(f.minX + 292, f.minY + 21); snap("settings"); click(f.minX + 260, f.minY + 533); snap("fonts"); type("georg"); snap("fonts-search"); key(36); snap("fonts-done")
     click(f.minX + 260, f.minY + 503); snap("languages"); key(53)
     click(f.minX + 260, f.minY + 533); print("list open", wins()); click(500, 500); usleep(500_000); print("after a click elsewhere", wins())
-case "media": click(f.midX, f.minY + 190); usleep(2_000_000); snap("after-press")
+case "play": key(49)
+case "media": click(f.midX, f.minY + 203); usleep(2_500_000); snap("after-press"); click(f.midX, f.minY + 203); usleep(2_500_000); snap("after-press-2")
+case "glass":
+    // The plainest frosted window macOS can make, to compare the dock's with.
+    let a = NSApplication.shared; a.setActivationPolicy(.accessory)
+    let w = NSPanel(contentRect: NSRect(x: 900, y: 300, width: 300, height: 500), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    let v = NSVisualEffectView(frame: w.frame); v.material = .hudWindow; v.blendingMode = .behindWindow; v.state = .active; v.appearance = NSAppearance(named: .darkAqua)
+    w.isOpaque = false; w.backgroundColor = .clear; w.contentView = v; w.level = .floating; w.orderFrontRegardless()
+    print("less transparency:", NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
+    RunLoop.main.run(until: Date() + 1.5); snap("glass-compare")
 case "arrange":
     // Pick a card up by its empty middle and drop it lower down.
     let a = CGPoint(x: f.minX + 80, y: f.minY + 95), b = CGPoint(x: f.minX + 480, y: f.minY + 400)
