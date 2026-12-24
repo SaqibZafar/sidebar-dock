@@ -42,6 +42,12 @@ static OWES: AtomicBool = AtomicBool::new(false);
 pub fn set(p: Option<Pin>) { if let Ok(mut g) = PIN.lock() { *g = p; } }
 /// True when macOS lets this program move other programs' windows.
 pub fn allowed() -> bool { ALLOWED.load(Ordering::Relaxed) }
+/// Asks macOS, and when that says no, tries: the answer can lag behind the switch in System Settings.
+fn trusted() -> bool {
+    if unsafe { AXIsProcessTrusted() } != 0 { return true; }
+    let Some(all) = (unsafe { Cf::own(AXUIElementCreateSystemWide()) }) else { return false };
+    attr(&all, "AXFocusedApplication").is_some()
+}
 /// Has macOS ask the user for the permission. An entry left by an earlier version no longer counts, although its switch
 /// in System Settings still looks on, so it is removed first.
 pub fn request(id: &str) {
@@ -57,7 +63,7 @@ pub fn leave() {
 }
 
 pub fn start() {
-    ALLOWED.store(unsafe { AXIsProcessTrusted() } != 0, Ordering::Relaxed);
+    ALLOWED.store(trusted(), Ordering::Relaxed);
     std::thread::spawn(|| {
         // No answer within this many seconds counts as none, for every program.
         unsafe { if let Some(all) = Cf::own(AXUIElementCreateSystemWide()) { AXUIElementSetMessagingTimeout(all.0, 0.6); } }
@@ -65,7 +71,7 @@ pub fn start() {
         loop {
             let pin = PIN.lock().ok().and_then(|g| *g);
             let room = pin.filter(|p| p.make).map(|p| p.room);
-            if asked.elapsed().as_millis() > 1000 { asked = Instant::now(); ALLOWED.store(unsafe { AXIsProcessTrusted() } != 0, Ordering::Relaxed); }
+            if asked.elapsed().as_millis() > 1000 { asked = Instant::now(); ALLOWED.store(trusted(), Ordering::Relaxed); }
             let moves = allowed() && (room.is_some() || keeper.owes());
             if !moves { OWES.store(false, Ordering::Relaxed); }
             if !moves && pin.is_none() { full = false; std::thread::sleep(Duration::from_millis(250)); continue; }

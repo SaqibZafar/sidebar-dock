@@ -56,9 +56,9 @@ struct Program {
     var at: CGRect { window?.at ?? .zero }
 }
 func launch(_ name: String, _ what: [String] = []) -> Program {
-    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open"); p.arguments = ["-a", name] + what; try? p.run(); p.waitUntilExit()
+    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open"); p.arguments = ["-a", name] + what; try? p.run() // not waited for: macOS checks a large program for a long time before its first start
     let q = Program(name: name)
-    for _ in 0..<15 { if q.window != nil { break }; rest(1) }
+    for _ in 0..<(name == "Google Chrome" ? 70 : 20) { if q.window != nil { break }; rest(1) }
     rest(1); return q
 }
 func same(_ a: CGRect, _ b: CGRect) -> Bool { abs(a.minX - b.minX) < 3 && abs(a.minY - b.minY) < 3 && abs(a.maxX - b.maxX) < 3 && abs(a.maxY - b.maxY) < 3 }
@@ -97,8 +97,8 @@ func room() {
         let fixed = make([.titled, .closable], 0, "Fixed"); put(fixed, CGRect(x: full.maxX - 500, y: 300, width: 480, height: 300)); rest(2); check("fixed size: moved", top(fixed).maxX <= edge + 1 && abs(top(fixed).width - 480) < 2, top(fixed)); main { fixed.close() }
         let film = make([.borderless], 0, "Film"); put(film, main { NSScreen.main!.frame }); rest(2); check("the dock hides for a film", dock().height < 100, dock()); check("a film over the whole screen stays", top(film).width == full.width, top(film)); main { film.close() }
         put(w, full); rest(1.5)
-        main { w.toggleFullScreen(nil) }; rest(4); snap("room-fullscreen"); check("the dock hides", dock().height < 100, dock()); check("macOS' own full screen", main { w.styleMask.contains(.fullScreen) } && top(w).width == full.width, top(w))
-        main { w.toggleFullScreen(nil) }; rest(4); check("the dock is back", same(dock(), d), dock()); check("after full screen", top(w).maxX <= edge + 1, top(w))
+        main { w.toggleFullScreen(nil) }; for _ in 0..<20 { rest(1); if dock().height < 100 { break } }; rest(2); snap("room-fullscreen"); check("the dock hides", dock().height < 100, dock()); check("macOS' own full screen", main { w.styleMask.contains(.fullScreen) } && top(w).width == full.width, top(w))
+        main { w.toggleFullScreen(nil) }; for _ in 0..<20 { rest(1); if dock().height > 100 { break } }; rest(3); check("the dock is back", same(dock(), d), dock()); check("after full screen", top(w).maxX <= edge + 1, top(w))
         main { w.close() }; print(failed == 0 ? "ALL WELL" : "\(failed) FAILED"); exit(0)
     }
     a.run()
@@ -112,9 +112,9 @@ func programs() {
         let d = dock(); print("allowed", AXIsProcessTrusted(), "dock", d); let edge = d.minX
         try? "Hello".write(toFile: "/tmp/hello.txt", atomically: true, encoding: .utf8)
         var others: [(String, Program)] = []
-        for (n, what) in [("TextEdit", ["/tmp/hello.txt"]), ("Finder", ["/Applications"]), ("Safari", ["about:blank"]), ("Google Chrome", ["--args", "--no-first-run", "--no-default-browser-check"]), ("Terminal", []), ("Calculator", []), ("System Settings", []), ("Notes", [])] {
+        for (n, what) in [("TextEdit", ["/tmp/hello.txt"]), ("Finder", ["/Applications"]), ("Safari", ["about:blank"]), ("Terminal", []), ("Calculator", []), ("System Settings", []), ("Google Chrome", ["--args", "--no-first-run", "--no-default-browser-check"])] {
             let o = launch(n, what); if o.window == nil { print("  --   no window of", n); continue }; o.window?.set(full); var ms = 0; while ms < 4000, o.at.maxX > edge + 1 || o.at.width < 50 { usleep(50_000); ms += 50 }
-            rest(1); check("\(n) after \(ms) ms", o.at.maxX <= edge + 1 && o.at.width > 50, o.at); print("       ", o.at); if ["TextEdit", "Safari", "Google Chrome"].contains(n) { others.append((n, o)) }
+            rest(1); check("\(n) after \(ms) ms", o.at.maxX <= edge + 1 && o.at.width > 50, o.at); print("       ", o.at); if ["TextEdit", "Finder", "Safari", "Google Chrome"].contains(n) { others.append((n, o)) }
         }
         snap("room-apps")
         // The dock itself changes: narrower, floating, back at the edge, gone.
@@ -176,8 +176,11 @@ case "arrange":
 case "room": room()
 case "programs": programs()
 case "press": if let q = wins().first(where: { $0.2 == 8 || $0.2 == 101 })?.1 { click(q.maxX - 60, q.maxY - 32) } else { print("no question") } // its first button
+case "later": if let q = wins().first(where: { $0.2 == 8 || $0.2 == 101 })?.1 { click(q.maxX - 180, q.maxY - 32) } // its second one
+case "hint": click(f.minX + 292, f.minY + 21); snap("hint"); click(f.minX + 260, f.minY + 253) // the setting, while the permission is missing
+case "told": DistributedNotificationCenter.default().postNotificationName(.init("com.apple.accessibility.api"), object: nil, deliverImmediately: true); usleep(500_000) // what System Settings says after its switch is used
 case "small": // one window that reaches under the dock: does it make room?
-    let w = launch("TextEdit"); w.window?.set(CGRect(x: 200, y: 100, width: 1700, height: 700)); usleep(2_500_000); print("window", w.at, "dock", dock()); check("makes room", w.at.width > 100 && w.at.maxX <= dock().minX + 1)
+    let w = launch("Finder", ["/Applications"]); w.window?.set(CGRect(x: 200, y: 100, width: 1700, height: 700)); usleep(2_500_000); print("window", w.at, "dock", dock()); check("makes room", w.at.width > 100 && w.at.maxX <= dock().minX + 1)
 default:
     print("dock", f)
     // The header's empty part: pull the dock off the edge.

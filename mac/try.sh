@@ -69,6 +69,7 @@ room|programs)
   start; hand $part
   echo "left running: $(pgrep -l SidebarDock)"
   start; sleep 8; a=$(ps -o time= -p "$(pgrep -x SidebarDock)"); sleep 10; echo "processor time: $a then $(ps -o time= -p "$(pgrep -x SidebarDock)"), ten seconds later"
+  ps -M -p "$(pgrep -x SidebarDock)"
   ;;
 permission)
   # Opened as a user does, without the permission, and with a useless entry that an older version left behind.
@@ -80,8 +81,9 @@ permission)
   mkdir -p ~/Applications; ditto "$app" "$HOME/Applications/Sidebar Dock.app"
   printf "layout=cpu:m,mem:s\nlook=1\n" > $cfg/settings.ini
   open -n "$HOME/Applications/Sidebar Dock.app"; sleep 1; seen permission; sleep 9; snap asks; hand windows
-  hand press; sleep 4; snap macos-asks; echo "after Continue: $(rows)"
-  put NULL; echo "allowed: $(rows)"; pkill -f UniversalAccessAuthWarn; sleep 4
+  hand later; sleep 2; echo "after Not now: $(rows)"; hand hint; sleep 1; snap asks-again; hand press
+  for i in $(seq 25); do pgrep -f UniversalAccessAuthWarn >/dev/null && break; sleep 1; done; sleep 3; snap macos-asks; echo "after Continue, $i s: $(rows)"
+  put NULL; hand told; echo "allowed: $(rows)"; pkill -f UniversalAccessAuthWarn; sleep 4
   hand small; snap allowed; pgrep -l SidebarDock
   ;;
 media)
