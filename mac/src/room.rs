@@ -160,7 +160,8 @@ impl Keeper {
                             // Aside, and yet not where it should be: nudged meanwhile, by too little to tell from an answer.
                             if !deaf && !same(to, w.at) && s.refusals < TRIES { s.refusals += 1; tell(s, k.was, to, true); continue; }
                         }
-                        s.kept = Some(Kept { got: Some(w.at), ..k });
+                        // Sent back to how it was before a zoom: where it ended up is its own place now.
+                        s.kept = Some(Kept { got: Some(w.at), was: if same(k.was, k.to) { w.at } else { k.was }, ..k });
                         continue;
                     } else {
                         // Put back, give or take what the program allows: done with it. If nothing happened at all, the
@@ -177,7 +178,7 @@ impl Keeper {
                     if k.room != Some(*r) {
                         let to = fit(k.was, r);
                         if same(to, w.at) { s.kept = Some(Kept { room: Some(*r), ..k }); } else { tell(s, k.was, to, false); }
-                    }
+                    } else if tile(w.at, r.free()) != Some((0.0, 1.0)) { s.before = Some(w.at); }
                     continue;
                 }
                 s.kept = None;
@@ -305,6 +306,12 @@ mod tests {
         for _ in 0..3 {
             f.at = W; play(&mut k, &mut t, Some(&r), &mut f, 3.0); assert_eq!(f.at.right, 1600.0);
             f.at = W; play(&mut k, &mut t, Some(&r), &mut f, 3.0); assert_eq!(f.at, small);
+        }
+        // Back to where the dock had moved it, not to a place from longer ago; and to a half.
+        for (put, then) in [(a(1300.0, 100.0, 1800.0, 600.0), a(1100.0, 100.0, 1600.0, 600.0)), (Area { left: 960.0, ..W }, Area { left: 800.0, right: 1600.0, ..W })] {
+            f.at = put; play(&mut k, &mut t, Some(&r), &mut f, 3.0); assert_eq!(f.at, then);
+            f.at = W; play(&mut k, &mut t, Some(&r), &mut f, 3.0); assert_eq!(f.at.right, 1600.0);
+            f.at = W; play(&mut k, &mut t, Some(&r), &mut f, 3.0); assert_eq!(f.at, then);
         }
     }
     #[test]

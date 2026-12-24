@@ -88,7 +88,10 @@ func room() {
         put(w, CGRect(x: 0, y: full.minY, width: full.width / 2, height: full.height)); rest(1.5); check("left half", abs(top(w).maxX - edge / 2) < 3, top(w))
         put(w, CGRect(x: edge - 200, y: 200, width: 450, height: 400)); rest(1.5); check("partly under: moved, same size", abs(top(w).maxX - edge) < 2 && abs(top(w).width - 450) < 2, top(w))
         // Opened a little under the dock, and made to fill the screen just when the dock moves it.
-        for wait in [0.1, 0.2, 0.3, 0.45, 0.6, 0.9] { put(w, CGRect(x: 298, y: 60, width: edge - 276, height: 800)); rest(wait); put(w, full); rest(2.5); check("made large \(wait) s after it opened", same(top(w), left), top(w)) }
+        for wait in [0.1, 0.2, 0.3, 0.45, 0.6, 0.9] { put(w, CGRect(x: 150, y: 120, width: 700, height: 500)); rest(1); put(w, CGRect(x: 298, y: 60, width: edge - 276, height: 800)); rest(wait); put(w, full); rest(2.5); check("made large \(wait) s after it opened", same(top(w), left), top(w)) }
+        // The same with a zoom, twice: back to where the dock had moved it.
+        put(w, CGRect(x: edge - 200, y: 200, width: 450, height: 400)); rest(1.5); main { w.zoom(nil) }; rest(2.5); check("zoomed from beside the dock", same(top(w), left), top(w))
+        main { w.zoom(nil) }; rest(2.5); check("and back beside the dock", abs(top(w).maxX - edge) < 2 && abs(top(w).width - 450) < 2, top(w))
         // By hand: nothing happens while the button is held.
         put(w, CGRect(x: 300, y: 200, width: 600, height: 400)); rest(1)
         let from = CGPoint(x: 600, y: 214), to = CGPoint(x: edge + 20, y: 414)
@@ -145,7 +148,7 @@ func programs() {
         snap("room-apps")
         // The same, in a hurry: a little under the dock, then the whole screen just when the dock moves it.
         for (n, o) in others { for wait in [0.1, 0.25, 0.4, 0.7] {
-            o.window?.set(CGRect(x: 298, y: 40, width: edge - 276, height: 900)); rest(wait); o.window?.set(full); rest(3)
+            o.window?.set(CGRect(x: 150, y: 120, width: 900, height: 600)); rest(1); o.window?.set(CGRect(x: 298, y: 40, width: edge - 276, height: 900)); rest(wait); o.window?.set(full); rest(3)
             check("\(n) made large after \(wait) s", o.at.width > 50 && o.at.maxX <= edge + 1, o.at)
         } }
         // A real program into macOS' full screen and out of it.
