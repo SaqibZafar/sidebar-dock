@@ -13,8 +13,11 @@
 mod data;
 mod gfx;
 mod kit;
+mod mover;
 mod os;
 mod picker;
+mod room;
+mod words;
 use data::Data;
 use gfx::Gfx;
 use i18n::{n, t, tf};
@@ -56,7 +59,10 @@ pub struct App {
     pub anim: f32, t0: Instant, anim_ms: u32, anim_timer: Id, toast_timer: Id, sizing: bool, away: bool, ticks: u32,
     /// True for screenshots: widgets show sample data and nothing goes online.
     pub demo: bool,
+    /// False while testing: no question about moving windows comes up by itself.
+    asks: bool,
 }
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Held while the mouse button is down on the header or an edge: moving the dock, or resizing it.
 #[derive(Clone, Copy)]
 enum Grip { Move { from: (f64, f64), was: Area, moving: bool }, Left(Area), Right(Area), Bottom(Area) }
@@ -122,7 +128,7 @@ impl App {
             covered: false, snap_to: None, warned: vec![], grip: None, cursor: Pointer::Arrow, shown_on: Area::default(), cards: vec![], shape: None,
             toast_win: NIL, toast_view: NIL, queue: VecDeque::new(), toast: None, tg: None, tray: NIL, sound: NIL, loc_busy: false, loc_at: None, loc_err: None, loc_first: false, loc: NIL,
             th: Theme::default(), ws: Default::default(), arrange: false, drag: None, placed: vec![], view: (0.0, 0.0), win: (sys::windows_light(), sys::windows_contrast()),
-            anim: 0.0, t0: Instant::now(), anim_ms: 0, anim_timer: NIL, toast_timer: NIL, sizing: false, away: false, ticks: 0, demo: false, cfg,
+            anim: 0.0, t0: Instant::now(), anim_ms: 0, anim_timer: NIL, toast_timer: NIL, sizing: false, away: false, ticks: 0, demo: false, asks: false, cfg,
         };
         i18n::set(&a.cfg.lang, a.cfg.numerals == 1);
         // A Mac whose graphics card can't be read shows no graphics tile rather than an empty one.
@@ -278,7 +284,7 @@ impl App {
 
     // ---- window ----
     /// Puts the window where the current mode wants it. macOS has no way for a program to keep an edge of the screen for
-    /// itself, so a pinned dock stays in front of other windows instead of moving them aside.
+    /// itself, so a pinned dock stays in front and `mover` moves the other windows out from under it.
     fn place(&mut self) {
         let all = screens();
         if all.is_empty() { return; }
@@ -308,7 +314,28 @@ impl App {
         }
         set_frame(self.win_id, r);
         unsafe { let _: () = msg_send![self.win_id, orderFrontRegardless]; }
+        mover::set((self.cfg.mode == Mode::Pinned && self.makes_room()).then_some(room::Room { all: m.all, work: k, strip: r, right: self.cfg.right }));
         self.draw();
+    }
+    /// Other programs' windows are to keep clear of the pinned dock. On from the start, as on Windows.
+    fn makes_room(&self) -> bool { self.kv("mac.room") != Some("0") }
+    fn word(&self, w: usize) -> &'static str { words::word(&self.cfg.lang, w) }
+    /// Explains why the permission is needed, then has macOS ask for it.
+    fn ask_room(&mut self) {
+        self.set_kv("mac.asked", VERSION);
+        if ask(self.word(words::TITLE), self.word(words::WHY), &[self.word(words::GO), self.word(words::LATER)]) == 0 { mover::request(sys::LABEL); }
+    }
+    /// The height the setting takes on the settings page, and the setting itself.
+    pub fn room_rows(&self) -> f32 { if self.cfg.mode != Mode::Pinned { 0.0 } else if self.makes_room() && !mover::allowed() { 50.0 } else { 31.0 } }
+    pub fn draw_room(&mut self, y: f32) {
+        let rows = self.room_rows();
+        if rows == 0.0 { return; }
+        self.s_toggle(self.word(words::ROOM), rows < 40.0 && self.makes_room(), y, Act::Room);
+        if rows > 40.0 {
+            self.zone(ui::IX, y + 26.0, ui::IW, 20.0, Act::Room);
+            let c = self.th.link;
+            self.g.text(self.word(words::HINT), ui::IX, y + 26.0, ui::IW, 18.0, ui::META, 400, c, gfx::Al::L);
+        }
     }
     /// Frosted glass is blurred live by macOS itself, so it costs this program nothing per frame. On the desktop only the
     /// cards are glass, so it is cut to their shape.
@@ -416,6 +443,8 @@ impl App {
         self.clock();
         self.alerts();
         self.ticks += 1;
+        // Once for each version: a new one needs the permission anew, as it isn't signed with an Apple account.
+        if self.ticks >= 3 && self.asks && self.cfg.mode == Mode::Pinned && self.makes_room() && !mover::allowed() && self.kv("mac.asked") != Some(VERSION) { self.ask_room(); }
         if self.note.as_ref().is_some_and(|n| n.1.elapsed().as_secs() >= 5) { self.note = None; }
         // A detected location is refreshed every few hours, in case the Mac has travelled.
         if self.cfg.locate && !self.loc_busy && self.loc_at.is_none_or(|t| t.elapsed().as_secs() > 3 * 3600) { self.locate(); }
@@ -572,6 +601,11 @@ impl App {
             Act::Profile(i) => if let Some(n) = crate::ui::contributors().get(i) { open_url(&format!("https://github.com/{n}")) },
             Act::Repo => open_url("https://github.com/SaqibZafar/sidebar-dock"),
             Act::Quit => return self.quit(),
+            Act::Room => {
+                let on = self.makes_room();
+                if on && !mover::allowed() { self.ask_room(); } else { self.set_kv("mac.room", if on { "0" } else { "1" }); if !on && !mover::allowed() { self.ask_room(); } }
+                place = true;
+            }
         }
         self.cfg.save();
         if place { self.place() } else { self.draw() }
@@ -632,14 +666,17 @@ impl App {
     }
     fn menu(&mut self) {
         let m = self.cfg.mode;
-        match self.popup(&[(t("Pinned to screen edge").into(), m == Mode::Pinned), (t("On desktop").into(), m == Mode::Desktop), (t("Floating window").into(), m == Mode::Window), (String::new(), false),
-            (t("Arrange widgets").into(), self.arrange), (t("Settings").into(), false), (t("Quit Sidebar Dock").into(), false)]) {
+        let mut items = vec![(t("Pinned to screen edge").into(), m == Mode::Pinned), (t("On desktop").into(), m == Mode::Desktop), (t("Floating window").into(), m == Mode::Window), (String::new(), false),
+            (t("Arrange widgets").into(), self.arrange), (t("Settings").into(), false), (t("Quit Sidebar Dock").into(), false)];
+        if m == Mode::Pinned { items.extend([(String::new(), false), (self.word(words::ROOM).into(), self.makes_room() && mover::allowed())]); }
+        match self.popup(&items) {
             1 => self.set_mode(Mode::Pinned),
             2 => self.set_mode(Mode::Desktop),
             3 => self.set_mode(Mode::Window),
             5 => self.act(Act::Arrange),
             6 => if !self.settings { self.act(Act::Settings) },
             7 => self.act(Act::Quit),
+            9 => self.act(Act::Room),
             _ => {}
         }
     }
@@ -712,6 +749,7 @@ impl App {
     fn quit(&mut self) {
         unsafe {
             let _: () = msg_send![self.win_id, orderOut: NIL];
+            mover::leave();
             let _: () = msg_send![app(), terminate: NIL];
         }
     }
@@ -824,6 +862,7 @@ impl App {
                     if self.cfg.mode != Mode::Window {
                         // Pulled off the edge, or off the desktop: from here on it floats.
                         self.cfg.mode = Mode::Window;
+                        mover::set(None);
                         unsafe { let _: () = msg_send![self.win_id, setLevel: LEVEL_FLOAT]; let _: () = msg_send![self.win_id, setHasShadow: Bool::YES]; }
                     }
                 }
@@ -1141,14 +1180,15 @@ fn main() {
     let cfg = Cfg::load();
     i18n::set(&cfg.lang, cfg.numerals == 1);
     // Opened from a disk image or the Downloads folder: offer to install, once.
-    if !test && sys::bundle().is_some() && !sys::is_installed() && !cfg.kv.contains_key("mac.portable") {
+    if !test && sys::bundle().is_some() && !sys::is_installed() && cfg.kv.get("mac.portable").map(String::as_str) != Some(VERSION) {
         let words = t("Installs for you only and starts when you sign in.");
         match ask(t("Install on this PC"), &format!("{words}\n\nYou can also run it without installing."), &["Install", "Run without installing", t("Quit")]) {
             0 => match sys::install() {
                 Ok(p) => { close_other(lock); return relaunch(&p); }
                 Err(e) => { ask("Sidebar Dock", &e, &[t("OK")]); }
             },
-            1 => { let mut c = Cfg::load(); c.kv.insert("mac.portable".into(), "1".into()); c.save(); }
+            // An older copy that is still running makes way for this one.
+            1 => { close_other(lock); let mut c = Cfg::load(); c.kv.insert("mac.portable".into(), VERSION.into()); c.save(); }
             _ => return,
         }
     }
@@ -1214,7 +1254,8 @@ fn main() {
     a.d.tick(false, true);
     let p = Box::into_raw(a);
     APP.store(p, Ordering::Relaxed);
-    with(|a| { a.add_tray(); a.place(); });
+    mover::start();
+    with(|a| { a.asks = !test; a.add_tray(); a.place(); });
     timer(1.0, sel!(tick:));
     if first == "--test-note" { with(|a| a.act(Act::TestNote)); }
     unsafe { let _: () = msg_send![app(), run]; }

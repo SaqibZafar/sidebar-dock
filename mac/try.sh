@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the built app on a throwaway build machine and takes pictures of it. Used by the workflow only: it installs and
-# uninstalls the app. Give the part to try: basic, install, widgets, typing or media.
+# uninstalls the app. Give the part to try: basic, install, widgets, typing, room, permission or media.
 cd "$(dirname "$0")/.."
 part=$1
 mkdir -p shots; out=$PWD/shots; tmp=$(mktemp -d)
@@ -14,7 +14,7 @@ snap() { screencapture -x "$out/$1.png"; }
 stop() { pkill -x SidebarDock; sleep 1; }
 crash() { if [ -f $cfg/crash.txt ]; then echo "CRASH after $1"; cat $cfg/crash.txt; mv $cfg/crash.txt $cfg/crash-$1.txt; fi; }
 hand() { "$tmp/hand" "$@" "$out"; }
-swiftc mac/click.swift -o "$tmp/hand" 2>/dev/null || echo "no hand"
+swiftc mac/click.swift -o "$tmp/hand" 2>"$tmp/swift.txt" || { echo "NO HAND"; grep error "$tmp/swift.txt"; }
 # Waits for a window; when none has come after a while, says what the program is waiting for.
 seen() {
   t=$SECONDS
@@ -62,6 +62,27 @@ widgets)
 typing)
   printf "layout=notes:m,todo:m,cpu:m\nlook=1\n" > $cfg/settings.ini
   start; hand typing; grep "^kv" $cfg/settings.ini
+  ;;
+room)
+  # Do other programs' windows keep clear of the dock?
+  printf "layout=prayer:m,cpu:m,mem:s\nlook=1\n" > $cfg/settings.ini
+  start; hand room & sleep 1; wait $!
+  echo "left running: $(pgrep -l SidebarDock)"
+  start; sleep 8; a=$(ps -o time= -p "$(pgrep -x SidebarDock)"); sleep 10; echo "processor time: $a then $(ps -o time= -p "$(pgrep -x SidebarDock)"), ten seconds later"
+  ;;
+permission)
+  # Opened as a user does, without the permission, and with a useless entry that an older version left behind.
+  id=io.github.saqibzafar.sidebardock; db="/Library/Application Support/com.apple.TCC/TCC.db"
+  rows() { sudo sqlite3 "$db" "select client,auth_value,length(csreq) from access where service='kTCCServiceAccessibility' and client='$id'"; }
+  put() { sudo sqlite3 "$db" "insert or replace into access(service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier) values('kTCCServiceAccessibility','$id',0,2,4,1,$1,'UNUSED')"; sudo killall tccd; sleep 2; }
+  csrutil status
+  echo 'cdhash H"0123456789012345678901234567890123456789"' | csreq -r- -b "$tmp/old"; put "X'$(xxd -p "$tmp/old" | tr -d '\n')'"; echo "old entry: $(rows)"
+  mkdir -p ~/Applications; ditto "$app" "$HOME/Applications/Sidebar Dock.app"
+  printf "layout=cpu:m,mem:s\nlook=1\n" > $cfg/settings.ini
+  open -n "$HOME/Applications/Sidebar Dock.app"; sleep 1; seen permission; sleep 7; snap asks; hand windows
+  hand press; sleep 4; snap macos-asks; echo "after Continue: $(rows)"
+  put NULL; echo "allowed: $(rows)"; pkill -f UniversalAccessAuthWarn; sleep 4
+  hand small; snap allowed; pgrep -l SidebarDock
   ;;
 media)
   printf "layout=media:l,cpu:m\n" > $cfg/settings.ini

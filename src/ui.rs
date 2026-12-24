@@ -20,6 +20,9 @@ pub enum Act {
     Theme(usize), Style(usize), Zoom(usize), Lang, Numerals, Anim,
     City, Country, Locate(bool), Relocate, LocSettings, Method, School, Adjust(usize, i32), ResetAdjust, Hijri(i32), Font, ClockCol(usize), DateCol(usize), Accent(usize),
     H24, Secs, ResetSettings, Azan, Alert(usize), Sound, TestNote, Low, Auto, Install, Uninstall, Quit, Profile(usize), Repo,
+    /// Whether other programs' windows make room for the dock. Windows does that by itself.
+    #[cfg(target_os = "macos")]
+    Room,
 }
 
 /// One column of the grid, the gap between cards, and the margin at the bar's edges.
@@ -463,7 +466,11 @@ impl App {
         let th = self.th;
         let inst = crate::sys::is_installed();
         // Position
-        self.s_card(y, 163.0);
+        #[cfg(target_os = "macos")]
+        let ph = 163.0 + self.room_rows();
+        #[cfg(windows)]
+        let ph = 163.0;
+        self.s_card(y, ph);
         self.s_title(t("Position"), y);
         self.s_seg(y + 30.0, &[(t("Pinned"), Act::Mode(Mode::Pinned), c.mode == Mode::Pinned), (t("On desktop"), Act::Mode(Mode::Desktop), c.mode == Mode::Desktop), (t("Window"), Act::Mode(Mode::Window), c.mode == Mode::Window)]);
         self.s_seg(y + 64.0, &[(t("Left edge"), Act::Edge(false), !c.right), (t("Right edge"), Act::Edge(true), c.right)]);
@@ -471,7 +478,9 @@ impl App {
         self.s_pick(t("Screen"), &mon, y + 97.0, Act::Monitor);
         let cols = n(&self.cols().to_string());
         self.s_pick(t("Width"), &if self.cols() == 1 { tf("{0} column", &[&cols]) } else { tf("{0} columns", &[&cols]) }, y + 128.0, Act::Cols);
-        y += 163.0 + GAP;
+        #[cfg(target_os = "macos")]
+        self.draw_room(y + 159.0);
+        y += ph + GAP;
         // Appearance
         let glass = c.look != Look::Solid;
         let ah = 204.0 + if glass { 34.0 } else { 0.0 };

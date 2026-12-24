@@ -21,7 +21,7 @@ pub fn windows_contrast() -> bool {
 }
 
 // ---- install ----
-const LABEL: &str = "io.github.saqibzafar.sidebardock";
+pub const LABEL: &str = "io.github.saqibzafar.sidebardock";
 fn installed_app() -> PathBuf { home().join("Applications").join("Sidebar Dock.app") }
 fn agent() -> PathBuf { home().join("Library/LaunchAgents").join(format!("{LABEL}.plist")) }
 /// The app folder this program runs from; None when it runs as a bare program.

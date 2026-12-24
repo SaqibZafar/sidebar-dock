@@ -1,0 +1,156 @@
+//! Watches the windows of other programs and moves those that reach under the pinned dock, by the rules in `room`. It
+//! runs on its own thread, because a program that hangs can take long to answer. Moving other programs' windows needs
+//! the user's permission: "Accessibility" in System Settings.
+use crate::kit::Area;
+use crate::os::*;
+use crate::room::{same, Keeper, Move, Room, Win};
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+#[link(name = "ApplicationServices", kind = "framework")]
+extern "C" {
+    fn AXIsProcessTrusted() -> u8;
+    fn AXIsProcessTrustedWithOptions(o: Ref) -> u8;
+    fn AXUIElementCreateApplication(pid: i32) -> Ref;
+    fn AXUIElementCreateSystemWide() -> Ref;
+    fn AXUIElementSetMessagingTimeout(e: Ref, secs: f32) -> i32;
+    fn AXUIElementCopyAttributeValue(e: Ref, name: Ref, v: *mut Ref) -> i32;
+    fn AXUIElementSetAttributeValue(e: Ref, name: Ref, v: Ref) -> i32;
+    fn AXUIElementIsAttributeSettable(e: Ref, name: Ref, yes: *mut u8) -> i32;
+    fn AXValueCreate(kind: u32, v: *const c_void) -> Ref;
+    fn AXValueGetValue(v: Ref, kind: u32, out: *mut c_void) -> u8;
+    fn AXValueGetTypeID() -> usize;
+}
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGWindowListCopyWindowInfo(what: u32, to: u32) -> Ref;
+    fn CGRectMakeWithDictionaryRepresentation(d: Ref, r: *mut Rect) -> bool;
+    fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
+}
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" { fn CFGetTypeID(r: Ref) -> usize; }
+
+static ROOM: Mutex<Option<Room>> = Mutex::new(None);
+static ALLOWED: AtomicBool = AtomicBool::new(false);
+static OWES: AtomicBool = AtomicBool::new(false);
+/// Says where the dock is pinned, or None when windows may have the whole screen: those that were moved then go back.
+pub fn set(r: Option<Room>) { if let Ok(mut g) = ROOM.lock() { *g = r; } }
+/// True when macOS lets this program move other programs' windows.
+pub fn allowed() -> bool { ALLOWED.load(Ordering::Relaxed) }
+/// Has macOS ask the user for the permission. An entry left by an earlier version no longer counts, although its switch
+/// in System Settings still looks on, so it is removed first.
+pub fn request(id: &str) {
+    if unsafe { AXIsProcessTrusted() } != 0 { return; }
+    let _ = run("/usr/bin/tccutil", &["reset", "Accessibility", id]);
+    unsafe { let k = Cf::str("AXTrustedCheckOptionPrompt"); let d = Cf::dict(&[(k.0, kCFBooleanTrue)]); AXIsProcessTrustedWithOptions(d.0); }
+}
+/// Puts the windows back before the dock closes, for as long as a user would wait.
+pub fn leave() {
+    set(None);
+    let began = Instant::now();
+    while OWES.load(Ordering::Relaxed) && began.elapsed() < Duration::from_millis(1500) { std::thread::sleep(Duration::from_millis(20)); }
+}
+
+pub fn start() {
+    ALLOWED.store(unsafe { AXIsProcessTrusted() } != 0, Ordering::Relaxed);
+    std::thread::spawn(|| {
+        // No answer within this many seconds counts as none, for every program.
+        unsafe { if let Some(all) = Cf::own(AXUIElementCreateSystemWide()) { AXUIElementSetMessagingTimeout(all.0, 0.6); } }
+        let (t0, mut keeper, mut asked) = (Instant::now(), Keeper::default(), Instant::now());
+        loop {
+            let room = ROOM.lock().ok().and_then(|g| *g);
+            if asked.elapsed().as_millis() > 1000 { asked = Instant::now(); ALLOWED.store(unsafe { AXIsProcessTrusted() } != 0, Ordering::Relaxed); }
+            if !allowed() || (room.is_none() && !keeper.owes()) {
+                OWES.store(false, Ordering::Relaxed);
+                std::thread::sleep(Duration::from_millis(250));
+                continue;
+            }
+            // While a mouse button is down the user may be moving or resizing a window.
+            if !unsafe { CGEventSourceButtonState(0, 0) } {
+                pool(|| for m in keeper.step(t0.elapsed().as_secs_f64(), room.as_ref(), &windows()) { if !carry_out(&m) { keeper.refused(m.id); } });
+            }
+            OWES.store(keeper.owes(), Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(if room.is_some() { 150 } else { 60 }));
+        }
+    });
+}
+/// The ordinary windows on screen that belong to other programs.
+fn windows() -> Vec<Win> {
+    let me = std::process::id() as i32;
+    let mut v = vec![];
+    unsafe {
+        // On screen, without the desktop.
+        let Some(l) = Cf::own(CGWindowListCopyWindowInfo(1 | 16, 0)) else { return v };
+        let (layer, alpha, pid, id, bounds) = (Cf::str("kCGWindowLayer"), Cf::str("kCGWindowAlpha"), Cf::str("kCGWindowOwnerPID"), Cf::str("kCGWindowNumber"), Cf::str("kCGWindowBounds"));
+        for i in 0..CFArrayGetCount(l.0) {
+            let d = CFArrayGetValueAtIndex(l.0, i);
+            let num = |k: &Cf| number_of(get_ref(d, k.0));
+            if num(&layer) != Some(0.0) || num(&alpha).is_none_or(|a| a <= 0.01) { continue; }
+            let (Some(pid), Some(id)) = (num(&pid), num(&id)) else { continue };
+            let b = get_ref(d, bounds.0);
+            let mut r = Rect::default();
+            if pid as i32 == me || b.is_null() || !CGRectMakeWithDictionaryRepresentation(b, &mut r) || r.s.w < 100.0 || r.s.h < 60.0 { continue; }
+            v.push(Win { id: id as u32, pid: pid as i32, at: Area { left: r.o.x, top: r.o.y, right: r.o.x + r.s.w, bottom: r.o.y + r.s.h } });
+        }
+    }
+    v
+}
+fn attr(e: &Cf, name: &str) -> Option<Cf> { unsafe { let mut v: Ref = std::ptr::null(); if AXUIElementCopyAttributeValue(e.0, Cf::str(name).0, &mut v) == 0 { Cf::own(v) } else { None } } }
+fn on(e: &Cf, name: &str) -> bool { attr(e, name).and_then(|v| number_of(v.0)).unwrap_or(0.0) != 0.0 }
+fn can_set(e: &Cf, name: &str) -> bool { let mut y = 0u8; unsafe { AXUIElementIsAttributeSettable(e.0, Cf::str(name).0, &mut y) == 0 && y != 0 } }
+fn place_of(e: &Cf) -> Option<Area> {
+    let (p, s) = (attr(e, "AXPosition")?, attr(e, "AXSize")?);
+    let (mut o, mut z) = (Point::default(), Extent::default());
+    unsafe {
+        if CFGetTypeID(p.0) != AXValueGetTypeID() || CFGetTypeID(s.0) != AXValueGetTypeID() { return None; }
+        if AXValueGetValue(p.0, 1, &mut o as *mut _ as _) == 0 || AXValueGetValue(s.0, 2, &mut z as *mut _ as _) == 0 { return None; }
+    }
+    Some(Area { left: o.x, top: o.y, right: o.x + z.w, bottom: o.y + z.h })
+}
+/// The window's number, which is how the window list and the accessibility calls are matched. Not a public call, so
+/// without it the place alone has to do.
+fn number(e: &Cf) -> Option<u32> {
+    static F: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let f = *F.get_or_init(|| unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"_AXUIElementGetWindow".as_ptr()) as usize });
+    if f == 0 { return None; }
+    let f: extern "C" fn(Ref, *mut u32) -> i32 = unsafe { std::mem::transmute(f) };
+    let mut id = 0;
+    (f(e.0, &mut id) == 0 && id != 0).then_some(id)
+}
+/// Moves one window. False when it is not one that should or can be moved.
+fn carry_out(m: &Move) -> bool {
+    let Some(app) = (unsafe { Cf::own(AXUIElementCreateApplication(m.pid)) }) else { return false };
+    let Some(list) = attr(&app, "AXWindows") else { return false };
+    let n = unsafe { CFArrayGetCount(list.0) };
+    let all: Vec<Cf> = (0..n).filter_map(|i| Cf::keep(unsafe { CFArrayGetValueAtIndex(list.0, i) })).collect();
+    let Some(w) = all.iter().find(|w| match number(w) { Some(id) => id == m.id, None => place_of(w).is_some_and(|a| same(a, m.from)) }) else { return false };
+    // Panels, sheets and full-screen windows keep their place.
+    let kind = attr(w, "AXSubrole").and_then(|s| text_of(s.0)).unwrap_or_default();
+    if !(kind == "AXStandardWindow" || kind == "AXDialog") || on(w, "AXFullScreen") || on(w, "AXMinimized") || !can_set(w, "AXPosition") { return false; }
+    // Shown at another place or size than it really has, as Stage Manager and Mission Control do.
+    if !place_of(w).is_some_and(|a| near(a, m.from)) { return false; }
+    let sized = (m.to.w() - m.from.w()).abs() > 1.0 && can_set(w, "AXSize");
+    let size = || unsafe { let z = Extent { w: m.to.w(), h: m.to.h() }; if let Some(v) = Cf::own(AXValueCreate(2, &z as *const _ as _)) { AXUIElementSetAttributeValue(w.0, Cf::str("AXSize").0, v.0); } };
+    let go = |x: f64| unsafe { let p = Point { x, y: m.to.top }; if let Some(v) = Cf::own(AXValueCreate(1, &p as *const _ as _)) { AXUIElementSetAttributeValue(w.0, Cf::str("AXPosition").0, v.0); } };
+    // Size first when narrowing, so that the window never sticks out; macOS may hold a size back at a screen's edge, so
+    // it is set again once the window is in place.
+    if sized { size(); }
+    if (m.to.left - m.from.left).abs() > 0.5 || (m.to.top - m.from.top).abs() > 0.5 { go(m.to.left); if sized { size(); } }
+    true
+}
+fn near(a: Area, b: Area) -> bool { (a.left - b.left).abs() < 4.0 && (a.top - b.top).abs() < 4.0 && (a.w() - b.w()).abs() < 4.0 && (a.h() - b.h()).abs() < 4.0 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lists_windows_and_asks_politely() {
+        let v = windows();
+        println!("{} windows, allowed {}", v.len(), unsafe { AXIsProcessTrusted() });
+        assert!(v.iter().all(|w| w.at.w() >= 100.0 && w.pid > 0));
+        // Nothing with this number: refused, not crashed.
+        assert!(!carry_out(&Move { id: u32::MAX, pid: std::process::id() as i32, from: Area::default(), to: Area::default() }));
+    }
+}
