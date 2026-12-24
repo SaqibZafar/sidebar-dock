@@ -4,6 +4,7 @@
 use crate::kit::Area;
 use crate::os::*;
 use crate::room::{same, Keeper, Move, Room, Win};
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -37,6 +38,7 @@ extern "C" { fn CFGetTypeID(r: Ref) -> usize; }
 pub struct Pin { pub room: Room, pub display: u32, pub make: bool }
 static PIN: Mutex<Option<Pin>> = Mutex::new(None);
 static ALLOWED: AtomicBool = AtomicBool::new(false);
+/// A window on screen is still to be put back.
 static OWES: AtomicBool = AtomicBool::new(false);
 /// Says where the dock is pinned, or None when it isn't: windows that were moved then go back.
 pub fn set(p: Option<Pin>) { if let Ok(mut g) = PIN.lock() { *g = p; } }
@@ -60,7 +62,9 @@ pub fn request(id: &str) {
 }
 /// Puts the windows back before the dock closes, for as long as a user would wait.
 pub fn leave() {
+    static LEFT: AtomicBool = AtomicBool::new(false);
     set(None);
+    if LEFT.swap(true, Ordering::Relaxed) { return; }
     let began = Instant::now();
     while OWES.load(Ordering::Relaxed) && began.elapsed() < Duration::from_millis(1500) { std::thread::sleep(Duration::from_millis(20)); }
 }
@@ -71,6 +75,8 @@ pub fn start() {
         // No answer within this many seconds counts as none, for every program.
         unsafe { if let Some(all) = Cf::own(AXUIElementCreateSystemWide()) { AXUIElementSetMessagingTimeout(all.0, 0.6); } }
         let (t0, mut keeper, mut asked, mut full) = (Instant::now(), Keeper::default(), Instant::now(), false);
+        // Programs that did not answer, and until when they are left alone.
+        let (mut busy, mut swept): (HashMap<i32, f64>, f64) = (HashMap::new(), 0.0);
         loop {
             let pin = PIN.lock().ok().and_then(|g| *g);
             let room = pin.filter(|p| p.make).map(|p| p.room);
@@ -78,17 +84,27 @@ pub fn start() {
             let moves = allowed() && (room.is_some() || keeper.owes());
             if !moves { OWES.store(false, Ordering::Relaxed); }
             if !moves && pin.is_none() { full = false; std::thread::sleep(Duration::from_millis(250)); continue; }
+            let mut near = false;
             pool(|| {
-                let list = windows();
+                let (now, mut list) = (t0.elapsed().as_secs_f64(), windows());
                 // The dock gets out of the way of a program that fills the screen, as it does on Windows.
-                let now = pin.is_some_and(|p| full_space(p.display) || list.first().is_some_and(|w| p.room.whole(w.at)));
-                if now != full { full = now; crate::post_full(now); }
+                let fills = pin.is_some_and(|p| full_space(p.display) || list.iter().find(|w| p.room.all.has((w.at.left + w.at.right) / 2.0, (w.at.top + w.at.bottom) / 2.0)).is_some_and(|w| p.room.whole(w.at)));
+                if fills != full { full = fills; crate::post_full(full); }
                 // While a mouse button is down the user may be moving or resizing a window.
                 if !moves || full || unsafe { CGEventSourceButtonState(0, 0) } { return; }
-                for m in keeper.step(t0.elapsed().as_secs_f64(), room.as_ref(), &list) { if !carry_out(&m) { keeper.refused(m.id); } }
+                if now - swept > 20.0 { swept = now; if let Some(ids) = existing() { keeper.forget_all_but(&ids); } }
+                busy.retain(|_, until| *until > now);
+                list.retain(|w| !busy.contains_key(&w.pid));
+                for m in keeper.step(now, room.as_ref(), &list) {
+                    // One wait for each program is enough.
+                    if busy.contains_key(&m.pid) { keeper.later(m.id); continue; }
+                    match carry_out(&m) { Outcome::Done => {} Outcome::Refused => keeper.refused(m.id, now), Outcome::Busy => { busy.insert(m.pid, now + 3.0); keeper.later(m.id); } }
+                }
+                list.retain(|w| !busy.contains_key(&w.pid));
+                near = keeper.owes_any(&list);
+                OWES.store(near, Ordering::Relaxed);
             });
-            if moves { OWES.store(keeper.owes(), Ordering::Relaxed); }
-            std::thread::sleep(Duration::from_millis(if room.is_some() { 150 } else { 60 }));
+            std::thread::sleep(Duration::from_millis(if pin.is_some() { 150 } else if near { 60 } else { 400 }));
         }
     });
 }
@@ -110,6 +126,13 @@ fn full_space(display: u32) -> bool {
             (n == 1 || text_of(get(d, "Display Identifier")) == name) && number_of(get(get(d, "Current Space"), "type")) == Some(4.0)
         })
     }
+}
+/// The numbers of all windows there are, minimised ones and those on other Spaces included.
+fn existing() -> Option<std::collections::HashSet<u32>> {
+    let l = Cf::own(unsafe { CGWindowListCopyWindowInfo(0, 0) })?;
+    let id = Cf::str("kCGWindowNumber");
+    let v: std::collections::HashSet<u32> = (0..unsafe { CFArrayGetCount(l.0) }).filter_map(|i| number_of(get_ref(unsafe { CFArrayGetValueAtIndex(l.0, i) }, id.0))).map(|n| n as u32).collect();
+    (!v.is_empty()).then_some(v)
 }
 /// The ordinary windows on screen that belong to other programs, the front one first.
 fn windows() -> Vec<Win> { listed(0) }
@@ -134,7 +157,8 @@ fn listed(up_to: i32) -> Vec<Win> {
     }
     v
 }
-fn attr(e: &Cf, name: &str) -> Option<Cf> { unsafe { let mut v: Ref = std::ptr::null(); if AXUIElementCopyAttributeValue(e.0, Cf::str(name).0, &mut v) == 0 { Cf::own(v) } else { None } } }
+fn ask(e: &Cf, name: &str) -> Result<Cf, i32> { unsafe { let mut v: Ref = std::ptr::null(); match AXUIElementCopyAttributeValue(e.0, Cf::str(name).0, &mut v) { 0 => Cf::own(v).ok_or(0), e => Err(e) } } }
+fn attr(e: &Cf, name: &str) -> Option<Cf> { ask(e, name).ok() }
 fn on(e: &Cf, name: &str) -> bool { attr(e, name).and_then(|v| number_of(v.0)).unwrap_or(0.0) != 0.0 }
 fn can_set(e: &Cf, name: &str) -> bool { let mut y = 0u8; unsafe { AXUIElementIsAttributeSettable(e.0, Cf::str(name).0, &mut y) == 0 && y != 0 } }
 fn place_of(e: &Cf) -> Option<Area> {
@@ -156,18 +180,21 @@ fn number(e: &Cf) -> Option<u32> {
     let mut id = 0;
     (f(e.0, &mut id) == 0 && id != 0).then_some(id)
 }
-/// Moves one window. False when it is not one that should or can be moved.
-fn carry_out(m: &Move) -> bool {
-    let Some(app) = (unsafe { Cf::own(AXUIElementCreateApplication(m.pid)) }) else { return false };
-    let Some(list) = attr(&app, "AXWindows") else { return false };
+/// Refused: not a window that should or can be moved. Busy: its program did not answer in time.
+#[derive(PartialEq, Debug)]
+enum Outcome { Done, Refused, Busy }
+fn carry_out(m: &Move) -> Outcome {
+    use Outcome::*;
+    let Some(app) = (unsafe { Cf::own(AXUIElementCreateApplication(m.pid)) }) else { return Refused };
+    let list = match ask(&app, "AXWindows") { Ok(l) => l, Err(-25204) => return Busy, Err(_) => return Refused };
     let n = unsafe { CFArrayGetCount(list.0) };
     let all: Vec<Cf> = (0..n).filter_map(|i| Cf::keep(unsafe { CFArrayGetValueAtIndex(list.0, i) })).collect();
-    let Some(w) = all.iter().find(|w| match number(w) { Some(id) => id == m.id, None => place_of(w).is_some_and(|a| same(a, m.from)) }) else { return false };
+    let Some(w) = all.iter().find(|w| match number(w) { Some(id) => id == m.id, None => place_of(w).is_some_and(|a| same(a, m.from)) }) else { return Refused };
     // Panels, sheets and full-screen windows keep their place.
     let kind = attr(w, "AXSubrole").and_then(|s| text_of(s.0)).unwrap_or_default();
-    if !(kind == "AXStandardWindow" || kind == "AXDialog") || on(w, "AXFullScreen") || on(w, "AXMinimized") || !can_set(w, "AXPosition") { return false; }
+    if !(kind == "AXStandardWindow" || kind == "AXDialog") || on(w, "AXFullScreen") || on(w, "AXMinimized") || !can_set(w, "AXPosition") { return Refused; }
     // Shown at another place or size than it really has, as Stage Manager and Mission Control do.
-    if !place_of(w).is_some_and(|a| near(a, m.from)) { return false; }
+    if !place_of(w).is_some_and(|a| near(a, m.from)) { return Refused; }
     let sized = (m.to.w() - m.from.w()).abs() > 1.0 && can_set(w, "AXSize");
     let size = || unsafe { let z = Extent { w: m.to.w(), h: m.to.h() }; if let Some(v) = Cf::own(AXValueCreate(2, &z as *const _ as _)) { AXUIElementSetAttributeValue(w.0, Cf::str("AXSize").0, v.0); } };
     let go = |x: f64| unsafe { let p = Point { x, y: m.to.top }; if let Some(v) = Cf::own(AXValueCreate(1, &p as *const _ as _)) { AXUIElementSetAttributeValue(w.0, Cf::str("AXPosition").0, v.0); } };
@@ -175,7 +202,7 @@ fn carry_out(m: &Move) -> bool {
     // it is set again once the window is in place.
     if sized { size(); }
     if (m.to.left - m.from.left).abs() > 0.5 || (m.to.top - m.from.top).abs() > 0.5 { go(m.to.left); if sized { size(); } }
-    true
+    Done
 }
 fn near(a: Area, b: Area) -> bool { (a.left - b.left).abs() < 4.0 && (a.top - b.top).abs() < 4.0 && (a.w() - b.w()).abs() < 4.0 && (a.h() - b.h()).abs() < 4.0 }
 
@@ -189,6 +216,7 @@ mod tests {
         println!("full screen: {}", crate::kit::screens().iter().any(|s| full_space(s.id)));
         assert!(v.iter().all(|w| w.at.w() >= 100.0 && w.pid > 0));
         // Nothing with this number: refused, not crashed.
-        assert!(!carry_out(&Move { id: u32::MAX, pid: std::process::id() as i32, from: Area::default(), to: Area::default() }));
+        assert_ne!(carry_out(&Move { id: u32::MAX, pid: std::process::id() as i32, from: Area::default(), to: Area::default() }), Outcome::Done);
+        assert!(existing().is_none_or(|e| v.iter().all(|w| e.contains(&w.id))));
     }
 }

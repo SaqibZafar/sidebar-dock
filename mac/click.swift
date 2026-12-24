@@ -104,6 +104,17 @@ func room() {
     }
     a.run()
 }
+/// The dock is ended by a signal, as an update and signing out do: the windows go back all the same.
+func term() {
+    let a = NSApplication.shared; a.setActivationPolicy(.regular); let v = NSScreen.main!.visibleFrame, edge = dock().minX
+    let w = NSWindow(contentRect: v, styleMask: [.titled, .resizable], backing: .buffered, defer: false); w.isReleasedWhenClosed = false; w.setFrame(v, display: true); w.makeKeyAndOrderFront(nil)
+    DispatchQueue.global().async {
+        rest(4); let one = DispatchQueue.main.sync { w.frame }; check("before the signal", dock().height > 100 && one.maxX <= edge + 1, one)
+        for _ in 0..<20 { rest(1); if dock().height < 100 { break } }; rest(1)
+        let two = DispatchQueue.main.sync { w.frame }; check("ended by a signal: the window is full again", dock().height < 100 && abs(two.maxX - v.maxX) < 2, two); exit(0)
+    }
+    a.run()
+}
 /// Without the dock: how this machine itself does at going into full screen and out again.
 func full() {
     let a = NSApplication.shared; a.setActivationPolicy(.regular)
@@ -198,6 +209,7 @@ case "programs": programs()
 case "press": if let q = wins().first(where: { $0.2 == 8 || $0.2 == 101 })?.1 { click(q.maxX - 60, q.maxY - 32) } else { print("no question") } // its first button
 case "later": if let q = wins().first(where: { $0.2 == 8 || $0.2 == 101 })?.1 { click(q.maxX - 180, q.maxY - 32) } // its second one
 case "full": full()
+case "term": term()
 case "hint": click(f.minX + 292, f.minY + 21); snap("hint"); click(f.minX + 260, f.minY + 253) // the setting, while the permission is missing
 case "told": DistributedNotificationCenter.default().postNotificationName(.init("com.apple.accessibility.api"), object: nil, deliverImmediately: true); usleep(500_000) // what System Settings says after its switch is used
 case "small": // one window that reaches under the dock: does it make room?

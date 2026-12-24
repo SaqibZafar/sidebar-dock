@@ -77,6 +77,7 @@ room|programs)
   sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" 2>/dev/null
   [ $part = room ] && hand full
   start; hand $part
+  if [ $part = room ]; then hand term & sleep 9; pkill -x SidebarDock; wait $!; sleep 1; fi
   echo "left running: $(pgrep -l SidebarDock)"
   start; sleep 8; a=$(ps -o time= -p "$(pgrep -x SidebarDock)"); sleep 10; echo "processor time: $a then $(ps -o time= -p "$(pgrep -x SidebarDock)"), ten seconds later"
   ps -M -p "$(pgrep -x SidebarDock)"

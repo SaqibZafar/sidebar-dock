@@ -80,34 +80,43 @@ pub struct Move { pub id: u32, pub pid: i32, pub from: Area, pub to: Area }
 #[derive(Clone, Copy, Debug)]
 struct Kept { was: Area, got: Option<Area>, at: f64, aside: bool, room: Option<Room> }
 #[derive(Clone, Debug)]
-struct Seen { last: Area, seen: f64, kept: Option<Kept>, before: Option<Area>, moves: Vec<f64>, rest: f64 }
+struct Seen {
+    last: Area, kept: Option<Kept>, before: Option<Area>, moves: Vec<f64>, rest: f64,
+    /// What `kept` was before the latest move, for when that move could not be made, and how often in a row it couldn't.
+    undo: Option<Kept>, refusals: u8,
+}
 /// Everything known about the windows. `step` is called a few times a second.
 #[derive(Default)]
 pub struct Keeper { map: HashMap<u32, Seen> }
 /// How long a window is given to get where it was told to go; some programs animate.
 const SETTLE: f64 = 0.45;
 impl Keeper {
-    /// True when windows are still waiting to be put back.
+    /// True when windows are still waiting to be put back, on screen or not.
     pub fn owes(&self) -> bool { self.map.values().any(|s| s.kept.is_some()) }
+    /// True when one of these is.
+    pub fn owes_any(&self, wins: &[Win]) -> bool { wins.iter().any(|w| self.map.get(&w.id).is_some_and(|s| s.kept.is_some())) }
+    /// Drops what is known of windows that no longer exist. Those minimised or on another Space do.
+    pub fn forget_all_but(&mut self, ids: &std::collections::HashSet<u32>) { self.map.retain(|i, _| ids.contains(i)); }
     /// Looks at the windows on screen, at a time in seconds, and says which to move. Without a room, windows go back.
     pub fn step(&mut self, now: f64, room: Option<&Room>, wins: &[Win]) -> Vec<Move> {
         let mut out = vec![];
         for w in wins {
-            let s = self.map.entry(w.id).or_insert(Seen { last: Area { left: f64::NAN, ..w.at }, seen: now, kept: None, before: None, moves: vec![], rest: 0.0 });
-            s.seen = now;
+            let s = self.map.entry(w.id).or_insert(Seen { last: Area { left: f64::NAN, ..w.at }, kept: None, before: None, moves: vec![], rest: 0.0, undo: None, refusals: 0 });
             // Only a window that has stopped moving is touched.
             let still = same(s.last, w.at);
             s.last = w.at;
-            if !still { continue; }
+            if !still { s.refusals = 0; continue; }
             let mut tell = |s: &mut Seen, was: Area, to: Area, aside: bool| {
                 // A program that keeps putting its window back is left alone for a while.
                 s.moves.retain(|t| now - t < 6.0);
-                if s.moves.len() >= 5 { s.rest = now + 30.0; s.moves.clear(); s.kept = None; return; }
+                // One that is to be put back is not forgotten, only tried again later.
+                if s.moves.len() >= 5 { s.moves.clear(); if room.is_some() { s.rest = now + 30.0; s.kept = None; } else { s.rest = now + 3.0; } return; }
                 s.moves.push(now);
+                s.undo = s.kept;
                 s.kept = Some(Kept { was, got: None, at: now, aside, room: room.copied() });
                 out.push(Move { id: w.id, pid: w.pid, from: w.at, to });
             };
-            if now < s.rest && room.is_some() { continue; }
+            if now < s.rest { continue; }
             let mut from = w.at;
             if let Some(k) = s.kept {
                 let Some(got) = k.got else {
@@ -117,8 +126,12 @@ impl Keeper {
                         let to = aside(w.at, r);
                         if !same(to, w.at) { tell(s, k.was, to, true); continue; }
                     }
-                    // Put back: done with it.
-                    s.kept = if k.room.is_none() { None } else { Some(Kept { got: Some(w.at), ..k }) };
+                    if k.room.is_some() { s.kept = Some(Kept { got: Some(w.at), ..k }); continue; }
+                    // Put back, give or take what the program allows: done with it. If nothing happened at all, the
+                    // program may be too busy, and it is tried again for a minute.
+                    let ignored = s.undo.filter(|u| s.refusals < 20 && !same(k.was, w.at) && u.got.is_some_and(|g| same(g, w.at)));
+                    if ignored.is_some() { s.refusals += 1; s.rest = now + 3.0; s.moves.clear(); }
+                    s.kept = ignored;
                     continue;
                 };
                 if same(got, w.at) {
@@ -142,11 +155,18 @@ impl Keeper {
             if same(to, w.at) { s.before = Some(w.at); continue; }
             if same(from, w.at) { tell(s, w.at, to, false) } else { tell(s, to, to, false); s.before = Some(to); }
         }
-        self.map.retain(|_, s| now - s.seen < 3600.0);
         out
     }
-    /// The window turned out not to be one that can be moved: forget the attempt until it changes.
-    pub fn refused(&mut self, id: u32) { if let Some(s) = self.map.get_mut(&id) { if let Some(k) = s.kept.as_mut() { k.got = Some(s.last); k.aside = true; } } }
+    /// The program did not answer: as if it had not been asked.
+    pub fn later(&mut self, id: u32) { if let Some(s) = self.map.get_mut(&id) { s.kept = s.undo.take(); s.moves.pop(); } }
+    /// The window could not be moved. A new one may not be ready yet, so it is tried a few times; after that it counts
+    /// as one that cannot be, until it changes.
+    pub fn refused(&mut self, id: u32, now: f64) {
+        let Some(s) = self.map.get_mut(&id) else { return };
+        s.refusals = s.refusals.saturating_add(1);
+        if s.refusals <= 3 { s.kept = s.undo.take(); s.moves.pop(); s.rest = now + 0.7; }
+        else if let Some(k) = s.kept.as_mut() { k.got = Some(s.last); k.aside = true; }
+    }
 }
 
 #[cfg(test)]
@@ -265,5 +285,43 @@ mod tests {
     fn a_moving_window_is_not_touched() {
         let (mut k, r) = (Keeper::default(), room(320.0, true));
         for i in 0..50 { let x = i as f64 * 20.0; assert!(k.step(i as f64 * 0.15, Some(&r), &[Win { id: 1, pid: 1, at: a(900.0 + x, 100.0, 1500.0 + x, 600.0) }]).is_empty()); }
+    }
+    #[test]
+    fn a_window_that_cannot_be_moved_is_soon_left_alone() {
+        let (mut k, mut t, r, mut n) = (Keeper::default(), 0.0, room(320.0, true), 0);
+        while t < 120.0 { for m in k.step(t, Some(&r), &[Win { id: 1, pid: 1, at: W }]) { n += 1; k.refused(m.id, t); } t += 0.15; }
+        assert_eq!(n, 4);
+        // Ready after a second: it is moved after all.
+        let (mut k, mut t, mut f) = (Keeper::default(), 0.0, W);
+        while t < 5.0 { for m in k.step(t, Some(&r), &[Win { id: 1, pid: 1, at: f }]) { if t < 1.0 { k.refused(m.id, t); } else { f = m.to; } } t += 0.15; }
+        assert_eq!(f.right, 1600.0);
+    }
+    #[test]
+    fn a_program_that_hangs_gets_its_window_back_later() {
+        let (mut k, mut t, r) = (Keeper::default(), 0.0, room(320.0, true));
+        let mut f = Fake { at: W, min: 300.0, fixed: false };
+        play(&mut k, &mut t, Some(&r), &mut f, 3.0);
+        // The dock goes while the program hangs for a minute.
+        let end = t + 60.0;
+        while t < end { for m in k.step(t, None, &[Win { id: 7, pid: 1, at: f.at }]) { k.later(m.id); } t += 0.15; }
+        assert!(k.owes());
+        play(&mut k, &mut t, None, &mut f, 5.0); assert_eq!(f.at, W); assert!(!k.owes());
+        // It also comes back when it does answer but does not move at first.
+        play(&mut k, &mut t, Some(&r), &mut f, 3.0);
+        let end = t + 30.0; let stuck = f.at;
+        while t < end { let _ = k.step(t, None, &[Win { id: 7, pid: 1, at: stuck }]); t += 0.15; }
+        play(&mut k, &mut t, None, &mut f, 8.0); assert_eq!(f.at, W);
+    }
+    #[test]
+    fn a_window_out_of_sight_waits_for_its_turn() {
+        let (mut k, mut t, r) = (Keeper::default(), 0.0, room(320.0, true));
+        let mut f = Fake { at: W, min: 300.0, fixed: false };
+        play(&mut k, &mut t, Some(&r), &mut f, 3.0);
+        // Minimised for a day, during which the dock is unpinned.
+        assert!(k.step(t, None, &[]).is_empty() && !k.owes_any(&[]) && k.owes());
+        k.forget_all_but(&[7].into()); t += 86400.0;
+        play(&mut k, &mut t, None, &mut f, 3.0); assert_eq!(f.at, W);
+        // Closed: nothing is owed.
+        play(&mut k, &mut t, Some(&r), &mut f, 3.0); k.forget_all_but(&[].into()); assert!(!k.owes());
     }
 }

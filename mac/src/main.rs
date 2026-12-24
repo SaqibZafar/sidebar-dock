@@ -70,7 +70,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 enum Grip { Move { from: (f64, f64), was: Area, moving: bool }, Left(Area), Right(Area), Bottom(Area) }
 
 /// What background threads send to the main one.
-enum Mail { Data(usize, u32, Result<Vec<u8>, String>), Ip(Option<String>), Icon(String, Vec<u8>, i32), Full(bool) }
+enum Mail { Data(usize, u32, Result<Vec<u8>, String>), Ip(Option<String>), Icon(String, Vec<u8>, i32), Full(bool), Quit }
 /// A program has filled the dock's screen, or no longer does.
 pub fn post_full(on: bool) { post(Mail::Full(on)); }
 pub fn post_icon(name: String, pixels: Vec<u8>, px: i32) { post(Mail::Icon(name, pixels, px)); }
@@ -705,6 +705,7 @@ impl App {
             any = true;
             match m {
                 Mail::Full(on) => self.hide(on),
+                Mail::Quit => { self.quit(); return false; }
                 Mail::Ip(ip) => { self.public_ip = ip; self.ip_busy = false; if self.public_ip.is_none() { self.note = Some((t("Could not look up the public IP.").into(), Instant::now())); } }
                 Mail::Icon(name, pixels, px) => { let i = self.g.bitmap(&pixels, px as u32); self.names.insert(name.to_lowercase(), (name, i)); }
                 Mail::Data(kind, _, r) if kind == fonts::KIND => { fonts::arrived(self, r); self.tg = None; self.cfg.save(); }
@@ -1034,6 +1035,7 @@ fn callbacks(b: &mut objc2::runtime::ClassBuilder) {
     extern "C-unwind" fn screens(_: *mut AnyObject, _: Sel, _: *mut AnyObject) { with(|a| { a.names.clear(); a.shape = None; a.place() }) }
     extern "C-unwind" fn theme(_: *mut AnyObject, _: Sel, _: *mut AnyObject) { with(|a| { a.win = (sys::windows_light(), sys::windows_contrast()); a.draw() }) }
     extern "C-unwind" fn seen(_: *mut AnyObject, _: Sel, _: *mut AnyObject) { with(|a| { let was = a.away; a.away = a.unseen(); if was && !a.away { a.covered = false; a.draw(); } }) }
+    extern "C-unwind" fn leaving(_: *mut AnyObject, _: Sel, _: *mut AnyObject) { mover::leave() }
     extern "C-unwind" fn ask_room(_: *mut AnyObject, _: Sel, _: *mut AnyObject) { with(|a| a.ask_room()) }
     extern "C-unwind" fn mail(_: *mut AnyObject, _: Sel, _: *mut AnyObject) {
         with(|a| if a.read_mail() { a.draw(); })
@@ -1053,7 +1055,7 @@ fn callbacks(b: &mut objc2::runtime::ClassBuilder) {
         with(|a| if a.loc_busy { if st == 1 || st == 2 { a.located(Err("Location is off for this app in Windows.".into())) } else if st > 2 { unsafe { let _: () = msg_send![l, startUpdatingLocation]; } } })
     }
     unsafe {
-        for (s, f) in [(sel!(tick:), tick as F), (sel!(anim:), anim), (sel!(toast:), toast), (sel!(tray:), tray), (sel!(screens:), screens), (sel!(theme:), theme), (sel!(seen:), seen), (sel!(mail:), mail), (sel!(askRoom:), ask_room), (sel!(locationManagerDidChangeAuthorization:), allowed)] { b.add_method(s, f); }
+        for (s, f) in [(sel!(tick:), tick as F), (sel!(anim:), anim), (sel!(toast:), toast), (sel!(tray:), tray), (sel!(screens:), screens), (sel!(theme:), theme), (sel!(seen:), seen), (sel!(mail:), mail), (sel!(askRoom:), ask_room), (sel!(leaving:), leaving), (sel!(locationManagerDidChangeAuthorization:), allowed)] { b.add_method(s, f); }
         b.add_method(sel!(locationManager:didUpdateLocations:), found as G);
         b.add_method(sel!(locationManager:didFailWithError:), lost as G);
     }
@@ -1173,6 +1175,25 @@ fn close_other(lock: &str) {
     for _ in 0..30 { std::thread::sleep(std::time::Duration::from_millis(100)); if unsafe { libc::kill(pid, 0) } != 0 { return; } }
     unsafe { libc::kill(pid, libc::SIGKILL); }
 }
+/// macOS, or a newer copy of this program, ends it with a signal. It then still puts the other windows back.
+fn quit_when_told() {
+    unsafe {
+        let mut s: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut s);
+        libc::sigaddset(&mut s, libc::SIGTERM);
+        // Threads made from here on leave the signal to this one, so it comes before any other.
+        libc::pthread_sigmask(libc::SIG_BLOCK, &s, std::ptr::null_mut());
+        std::thread::spawn(move || {
+            let mut got = 0;
+            if libc::sigwait(&s, &mut got) != 0 { return; }
+            if APP.load(Ordering::Relaxed).is_null() { libc::_exit(0); }
+            post(Mail::Quit);
+            // Should the main thread be stuck, the program ends all the same.
+            std::thread::sleep(std::time::Duration::from_millis(2200));
+            libc::_exit(0);
+        });
+    }
+}
 /// Starts an installed copy, which waits for this one to end.
 fn relaunch(app: &std::path::Path) { let _ = os::run("/usr/bin/open", &["-n", &app.to_string_lossy(), "--args", "--wait"]); }
 
@@ -1216,6 +1237,7 @@ fn main() {
     let mut one = only_one(lock);
     for _ in 0..if first == "--wait" { 40 } else { 0 } { if one.is_some() { break; } std::thread::sleep(std::time::Duration::from_millis(100)); one = only_one(lock); }
     let Some(_one) = one else { return };
+    quit_when_told();
     let mut a = match App::new() { Ok(a) => Box::new(a), Err(e) => { ask("Sidebar Dock", &e, &[t("OK")]); return; } };
     // Dragged into Applications by hand: it starts at sign-in from its first run on, as an installed one does. After
     // that the entry is only kept pointing at where the app is now.
@@ -1261,6 +1283,7 @@ fn main() {
         let work: Id = msg_send![w, notificationCenter];
         for (c, s, k, o) in [
             (post, sel!(screens:), "NSApplicationDidChangeScreenParametersNotification", NIL),
+            (post, sel!(leaving:), "NSApplicationWillTerminateNotification", NIL),
             (post, sel!(seen:), "NSWindowDidChangeOcclusionStateNotification", a.win_id),
             (far, sel!(theme:), "AppleInterfaceThemeChangedNotification", NIL),
             (work, sel!(theme:), "NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification", NIL),
