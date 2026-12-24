@@ -2,10 +2,8 @@
 //! local time. Times come from Windows' own time zone database, so daylight saving is always right. Nothing goes online.
 use super::*;
 use crate::ui::{IW, IX};
-use std::collections::HashMap;
-use std::sync::OnceLock;
-use windows::Win32::Foundation::SYSTEMTIME;
-use windows::Win32::System::Time::*;
+#[cfg(windows)]
+use {std::collections::HashMap, std::sync::OnceLock, windows::Win32::Foundation::SYSTEMTIME, windows::Win32::System::Time::*};
 
 #[derive(Default)]
 pub struct State {}
@@ -61,7 +59,40 @@ const DEFAULT: [&str; 3] = ["Makkah", "London", "New York"];
 const D: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+/// macOS names its time zones after cities. This gives the one that matches a Windows key name.
+#[cfg(target_os = "macos")]
+fn iana(key: &str) -> Option<&'static str> {
+    const Z: [(&str, &str); 50] = [
+        ("Arab Standard Time", "Asia/Riyadh"), ("Arabian Standard Time", "Asia/Dubai"), ("Arabic Standard Time", "Asia/Baghdad"), ("Iran Standard Time", "Asia/Tehran"),
+        ("Israel Standard Time", "Asia/Jerusalem"), ("West Bank Standard Time", "Asia/Gaza"), ("Jordan Standard Time", "Asia/Amman"), ("Syria Standard Time", "Asia/Damascus"),
+        ("Middle East Standard Time", "Asia/Beirut"), ("Turkey Standard Time", "Europe/Istanbul"), ("Azerbaijan Standard Time", "Asia/Baku"), ("Egypt Standard Time", "Africa/Cairo"),
+        ("Pakistan Standard Time", "Asia/Karachi"), ("Afghanistan Standard Time", "Asia/Kabul"), ("India Standard Time", "Asia/Kolkata"), ("Bangladesh Standard Time", "Asia/Dhaka"),
+        ("Nepal Standard Time", "Asia/Kathmandu"), ("Sri Lanka Standard Time", "Asia/Colombo"), ("West Asia Standard Time", "Asia/Tashkent"), ("SE Asia Standard Time", "Asia/Bangkok"),
+        ("Singapore Standard Time", "Asia/Singapore"), ("Myanmar Standard Time", "Asia/Yangon"), ("China Standard Time", "Asia/Shanghai"), ("Taipei Standard Time", "Asia/Taipei"),
+        ("Korea Standard Time", "Asia/Seoul"), ("Tokyo Standard Time", "Asia/Tokyo"), ("GMT Standard Time", "Europe/London"), ("Romance Standard Time", "Europe/Paris"),
+        ("W. Europe Standard Time", "Europe/Berlin"), ("Central European Standard Time", "Europe/Warsaw"), ("Central Europe Standard Time", "Europe/Budapest"), ("GTB Standard Time", "Europe/Bucharest"),
+        ("FLE Standard Time", "Europe/Kiev"), ("Russian Standard Time", "Europe/Moscow"), ("Greenwich Standard Time", "Atlantic/Reykjavik"), ("Morocco Standard Time", "Africa/Casablanca"),
+        ("W. Central Africa Standard Time", "Africa/Lagos"), ("Libya Standard Time", "Africa/Tripoli"), ("Sudan Standard Time", "Africa/Khartoum"), ("E. Africa Standard Time", "Africa/Nairobi"),
+        ("South Africa Standard Time", "Africa/Johannesburg"), ("Eastern Standard Time", "America/New_York"), ("Central Standard Time", "America/Chicago"), ("Mountain Standard Time", "America/Denver"),
+        ("Pacific Standard Time", "America/Los_Angeles"), ("Central Standard Time (Mexico)", "America/Mexico_City"), ("SA Pacific Standard Time", "America/Bogota"), ("Argentina Standard Time", "America/Argentina/Buenos_Aires"),
+        ("AUS Eastern Standard Time", "Australia/Sydney"), ("New Zealand Standard Time", "Pacific/Auckland"),
+    ];
+    Z.iter().find(|z| z.0 == key && !key.is_empty()).map(|z| z.1)
+}
+#[cfg(target_os = "macos")]
+fn has_zone(i: usize) -> bool { ZONES.get(i).is_some_and(|z| offset(z.0, 0).is_some()) }
+#[cfg(target_os = "macos")]
+fn to_utc(date: (i32, i32, i32), min: i64) -> Option<i64> {
+    let local = days(date.0, date.1, date.2) * 1440 + min;
+    // The offset depends on the moment itself, so it is looked up twice: once near it, then at it.
+    let near = local - crate::os::utc_offset(local * 60) / 60;
+    Some(local - crate::os::utc_offset(near * 60) / 60)
+}
+#[cfg(target_os = "macos")]
+pub fn offset(key: &str, utc: i64) -> Option<i64> { crate::os::zone_offset(iana(key)?, utc * 60).map(|s| s / 60) }
+
 /// Every time zone Windows knows, by key name. Read once; a key missing here drops its cities.
+#[cfg(windows)]
 fn zones() -> &'static HashMap<String, DYNAMIC_TIME_ZONE_INFORMATION> {
     static Z: OnceLock<HashMap<String, DYNAMIC_TIME_ZONE_INFORMATION>> = OnceLock::new();
     Z.get_or_init(|| {
@@ -75,6 +106,7 @@ fn zones() -> &'static HashMap<String, DYNAMIC_TIME_ZONE_INFORMATION> {
         m
     })
 }
+#[cfg(windows)]
 fn has_zone(i: usize) -> bool { ZONES.get(i).is_some_and(|z| zones().contains_key(z.0)) }
 
 /// The chosen cities from the setting: names separated by commas. Unknown names and repeats are dropped, and at
@@ -113,9 +145,11 @@ pub fn civil(z: i64) -> (i32, i32, i32) {
 }
 /// 0 for Sunday.
 pub fn weekday(z: i64) -> usize { (z + 4).rem_euclid(7) as usize }
+#[cfg(windows)]
 fn minutes(s: &SYSTEMTIME) -> i64 { days(s.wYear as i32, s.wMonth as i32, s.wDay as i32) * 1440 + s.wHour as i64 * 60 + s.wMinute as i64 }
 
 /// The instant a local date and time stands for, in UTC, as minutes since 1970. None when Windows cannot convert it.
+#[cfg(windows)]
 fn to_utc(date: (i32, i32, i32), min: i64) -> Option<i64> {
     let (y, m, d) = civil(days(date.0, date.1, date.2) + min.div_euclid(1440));
     if !(1601..=30827).contains(&y) { return None; }
@@ -126,6 +160,7 @@ fn to_utc(date: (i32, i32, i32), min: i64) -> Option<i64> {
     Some(minutes(&utc))
 }
 /// How far ahead of UTC the zone is, in minutes, at an instant (UTC minutes since 1970), daylight saving included.
+#[cfg(windows)]
 pub fn offset(key: &str, utc: i64) -> Option<i64> {
     let z = zones().get(key)?;
     let (y, m, d) = civil(utc.div_euclid(1440));
@@ -299,7 +334,7 @@ mod tests {
     use super::*;
     #[test]
     fn every_zone_exists_on_this_pc() {
-        let missing: Vec<&str> = ZONES.iter().map(|z| z.0).filter(|k| !zones().contains_key(*k)).collect();
+        let missing: Vec<&str> = (0..ZONES.len()).filter(|&i| !has_zone(i)).map(|i| ZONES[i].0).collect();
         assert!(missing.is_empty(), "missing time zones: {missing:?}");
         assert!(NAMES.len() >= 60);
         for c in ["Makkah", "Madinah", "Jerusalem", "Istanbul", "Cairo", "Karachi", "Lahore", "Dhaka", "Jakarta", "Kuala Lumpur", "Tehran", "Dubai", "Riyadh", "London", "New York", "Toronto"] {

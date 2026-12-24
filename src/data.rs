@@ -24,6 +24,7 @@ extern "system" { fn NtQuerySystemInformation(class: u32, buf: *mut c_void, len:
 #[derive(Clone)]
 pub struct Group { pub name: String, pub pids: Vec<u32>, pub cpu: f32, pub mem: u64 }
 pub struct Drive { pub letter: char, pub total: u64, pub free: u64, h: HANDLE, prev: Option<(i64, i64, Instant)>, pub r: f32, pub w: f32, pub rh: Hist, pub wh: Hist }
+impl Drive { pub fn label(&self) -> String { format!("{}:", self.letter) } }
 pub struct Gpu { adapter: u32, luid: LUID, nodes: u32, prev: Vec<i64>, at: Instant, pub load: f32, pub deg: u32 }
 
 pub struct Data {

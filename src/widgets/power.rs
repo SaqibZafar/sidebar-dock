@@ -4,15 +4,25 @@
 //! plan made, renamed or picked anywhere else shows up within seconds.
 use super::*;
 use std::time::Instant;
-use windows::core::{w, GUID, PCWSTR};
-use windows::Win32::Foundation::{LocalFree, ERROR_SUCCESS, HLOCAL};
-use windows::Win32::System::Power::{PowerEnumerate, PowerGetActiveScheme, PowerReadACValueIndex, PowerReadFriendlyName, PowerSetActiveScheme, ACCESS_SCHEME};
+#[cfg(windows)]
+use windows::{
+    core::{w, GUID, PCWSTR}, Win32::Foundation::{LocalFree, ERROR_SUCCESS, HLOCAL},
+    Win32::System::Power::{PowerEnumerate, PowerGetActiveScheme, PowerReadACValueIndex, PowerReadFriendlyName, PowerSetActiveScheme, ACCESS_SCHEME},
+};
+/// A Mac has power modes instead of plans: Low Power, Automatic and, on a few, High Power. They stand in for the three.
+#[cfg(target_os = "macos")]
+#[path = "../../mac/src/power.rs"]
+mod os;
+#[cfg(target_os = "macos")]
+use os::*;
 
 const SAVER: GUID = GUID::from_u128(0xa1841308_3541_4fab_bc81_f71556f20b4a);
 const BALANCED: GUID = GUID::from_u128(0x381b4222_f694_41f0_9685_ff5bb260df2e);
 const HIGH: GUID = GUID::from_u128(0x8c5e7fda_e8bf_4a96_9a85_a6e23a8c635c);
 /// Every plan records which of the three it behaves like: 0 saver, 1 high performance, 2 balanced.
+#[cfg(windows)]
 const NO_SUBGROUP: GUID = GUID::from_u128(0xfea3413e_7e05_4911_9a71_700331f1c294);
+#[cfg(windows)]
 const PERSONALITY: GUID = GUID::from_u128(0x245d8541_3943_4422_b025_13a784f679b7);
 
 /// What a plan leans towards. It picks the gauge and the order, from least power to most.
@@ -48,10 +58,12 @@ const MANAGE: u32 = 1001;
 const CREATE: u32 = 1002;
 const MODE: u32 = 1003;
 
+#[cfg(windows)]
 fn wide(b: &[u8]) -> String {
     let u: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
     String::from_utf16_lossy(&u).trim().to_string()
 }
+#[cfg(windows)]
 fn name_of(id: &GUID) -> String {
     let mut size = 0u32;
     unsafe {
@@ -64,6 +76,7 @@ fn name_of(id: &GUID) -> String {
 }
 /// Windows stores its own plans' names as a reference into a system file ("@%SystemRoot%\\system32\\powrprof.dll,-15,
 /// Balanced"), which is how the name follows Windows' language. Once the user renames the plan it is plain text.
+#[cfg(windows)]
 fn is_stock(id: &GUID) -> bool {
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ};
     if ![SAVER, BALANCED, HIGH].contains(id) { return false; }
@@ -73,12 +86,14 @@ fn is_stock(id: &GUID) -> bool {
     let e = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, &key, w!("FriendlyName"), RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, None, Some(b.as_mut_ptr() as _), Some(&mut size)) };
     e == ERROR_SUCCESS && wide(&b).starts_with('@')
 }
+#[cfg(windows)]
 fn lean_of(id: &GUID) -> Lean {
     match *id { SAVER => return Lean::Saver, BALANCED => return Lean::Balanced, HIGH => return Lean::High, _ => {} }
     let mut n = 2u32;
     let ok = unsafe { PowerReadACValueIndex(None, Some(id), Some(&NO_SUBGROUP), Some(&PERSONALITY), &mut n) } == ERROR_SUCCESS;
     match n { 0 if ok => Lean::Saver, 1 if ok => Lean::High, _ => Lean::Balanced }
 }
+#[cfg(windows)]
 fn read_plans() -> Vec<Plan> {
     let mut out = vec![];
     for i in 0..64 {
@@ -94,6 +109,7 @@ fn read_plans() -> Vec<Plan> {
 fn sort(p: &mut [Plan]) {
     p.sort_by_key(|p| (![SAVER, BALANCED, HIGH].contains(&p.id), p.lean, p.name.to_lowercase()));
 }
+#[cfg(windows)]
 fn read_active() -> Option<GUID> {
     let mut p: *mut GUID = std::ptr::null_mut();
     unsafe {
@@ -102,6 +118,11 @@ fn read_active() -> Option<GUID> {
         let _ = LocalFree(Some(HLOCAL(p as _)));
         Some(id)
     }
+}
+#[cfg(windows)]
+fn set_active(id: &GUID) -> Result<Vec<u8>, String> {
+    let e = unsafe { PowerSetActiveScheme(None, Some(id)) };
+    if e == ERROR_SUCCESS { Ok(vec![]) } else { Err(e.0.to_string()) }
 }
 fn load(a: &mut App) {
     if a.demo {
@@ -159,15 +180,19 @@ fn slots(count: usize, active: Option<usize>, max: usize) -> Vec<usize> {
 }
 
 /// Opens a page of Windows' own Power Options, where plans are made, changed and deleted.
-fn control(args: PCWSTR) {
+#[cfg(windows)]
+fn control(code: u32) {
+    let args: PCWSTR = match code {
+        MODE => return crate::open_url("ms-settings:powersleep"),
+        CREATE => w!("/name Microsoft.PowerOptions /page pageCreateNewPlan"),
+        _ => w!("/name Microsoft.PowerOptions"),
+    };
     use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     unsafe { let _ = ShellExecuteW(None, w!("open"), w!("control.exe"), args, None, SW_SHOWNORMAL); }
 }
 fn click(a: &mut App, code: u32) {
     let i = match code {
-        MANAGE => return control(w!("/name Microsoft.PowerOptions")),
-        CREATE => return control(w!("/name Microsoft.PowerOptions /page pageCreateNewPlan")),
-        MODE => return crate::open_url("ms-settings:powersleep"),
+        MANAGE | CREATE | MODE => return control(code),
         ALL => {
             load(a);
             let s = &a.ws.power;
@@ -194,8 +219,7 @@ fn click(a: &mut App, code: u32) {
     // Applying a plan makes Windows tell every driver and program, which can take a moment; the dock doesn't wait for it.
     let post = a.poster();
     std::thread::spawn(move || {
-        let e = unsafe { PowerSetActiveScheme(None, Some(&id)) };
-        post.send(KIND, 1, if e == ERROR_SUCCESS { Ok(vec![]) } else { Err(e.0.to_string()) });
+        post.send(KIND, 1, set_active(&id));
     });
 }
 
@@ -282,7 +306,7 @@ fn paint(a: &mut App, r: R, size: Size) {
         let y = r.y + r.h - 33.0;
         a.g.fill(ix, y, iw, 1.0, 0.0, th.track);
         // With only one plan there is nothing to switch, but Windows may still offer a power mode.
-        let left = if count <= 1 { (MODE, t("Windows power mode")) } else { (CREATE, t("Create a plan")) };
+        let left = if count <= 1 || cfg!(target_os = "macos") { (MODE, t("Windows power mode")) } else { (CREATE, t("Create a plan")) };
         for (code, s, x, al) in [(left.0, left.1, ix, Al::L), (MANAGE, t("Manage in Windows"), ix + iw / 2.0, Al::R)] {
             let hot = a.wz(KIND, code, x, y + 2.0, iw / 2.0, 28.0);
             a.g.text(s, x, y + 2.0, iw / 2.0, 28.0, META, 400, if hot { th.ink } else { th.link }, al);
@@ -332,6 +356,7 @@ mod tests {
         assert_eq!(p.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Power saver", "Balanced", "High performance", "A", "b"]);
     }
     #[test]
+    #[cfg(windows)]
     fn names_end_at_the_zero() {
         assert_eq!(wide(&[65, 0, 66, 0, 0, 0, 67, 0]), "AB");
         assert_eq!(wide(&[65]), "");

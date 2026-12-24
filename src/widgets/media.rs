@@ -6,11 +6,16 @@
 //! stops by itself a few seconds after they stop.
 //! The square is drawn, not album art: decoding cover images would need an image decoder the program does not carry.
 use super::*;
+#[cfg(windows)]
 use crate::Poster;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Sender};
+#[cfg(windows)]
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+#[cfg(windows)]
+use std::time::Duration;
+use std::time::Instant;
 
 /// What is playing, as the widget shows it.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -213,8 +218,15 @@ fn keep(a: &mut App) {
     if let Some(w) = &a.ws.media.worker { w.seen.store(now_ms(), Ordering::Relaxed); }
 }
 
+#[cfg(target_os = "macos")]
+#[path = "../../mac/src/media.rs"]
+mod os;
+#[cfg(target_os = "macos")]
+use os::run;
+
 /// Waits for a WinRT asynchronous call without hanging forever on an app that never answers.
 /// (The operation types live in a crate the program does not name, so this is a macro rather than a function.)
+#[cfg(windows)]
 macro_rules! wait {
     ($op:expr) => {{
         match $op {
@@ -229,6 +241,7 @@ macro_rules! wait {
     }};
 }
 
+#[cfg(windows)]
 fn run(p: Poster, rx: Receiver<Cmd>, seen: &AtomicU64) {
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
     let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
@@ -236,6 +249,7 @@ fn run(p: Poster, rx: Receiver<Cmd>, seen: &AtomicU64) {
     if com { unsafe { CoUninitialize() } }
 }
 
+#[cfg(windows)]
 fn poll(p: Poster, rx: Receiver<Cmd>, seen: &AtomicU64) {
     use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as Manager;
     let (mut mgr, mut retry, mut last): (Option<Manager>, u32, Option<Vec<u8>>) = (None, 0, None);
@@ -267,6 +281,7 @@ fn poll(p: Poster, rx: Receiver<Cmd>, seen: &AtomicU64) {
 }
 
 /// What a session is playing; None when the session is closed.
+#[cfg(windows)]
 fn read(s: &windows::Media::Control::GlobalSystemMediaTransportControlsSession) -> Option<Now> {
     let props = wait!(s.TryGetMediaPropertiesAsync()).ok();
     let info = s.GetPlaybackInfo().ok();
@@ -438,6 +453,7 @@ mod tests {
     /// It reports only whether the calls worked, never what is playing.
     #[test]
     #[ignore]
+    #[cfg(windows)]
     fn media_session_api_answers() {
         use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as Manager;
         use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};

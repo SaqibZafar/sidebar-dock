@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows_numerics::Vector2;
+pub use windows_numerics::Vector2;
 
 pub type Argb = u32;
 pub fn alpha(c: Argb, a: f32) -> Argb { (c & 0xFFFFFF) | (((c >> 24) as f32 * a.clamp(0.0, 1.0)) as u32) << 24 }

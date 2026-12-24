@@ -1,0 +1,28 @@
+name: mac
+on:
+  push: { branches: [mac] }
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add x86_64-apple-darwin
+      - name: Tests
+        run: cd mac && RUST_BACKTRACE=1 cargo test --locked -- --nocapture --test-threads=2 2>&1 | tee ../test.log; exit ${PIPESTATUS[0]}
+      - name: Build
+        if: always()
+        run: bash mac/build.sh
+      - name: Try it
+        if: always()
+        run: bash mac/try.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac
+          path: |
+            mac/out/*.dmg
+            shots
+            *.log

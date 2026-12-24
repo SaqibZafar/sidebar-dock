@@ -488,6 +488,9 @@ pub fn expand(srcs: &[Src], from: i64, to: i64, local: &dyn Fn(i64) -> i64) -> V
 }
 
 /// Local minutes for UTC minutes, with the summer-time rule of that date.
+#[cfg(target_os = "macos")]
+fn local_of(utc: i64) -> i64 { utc + crate::os::utc_offset(utc * 60) / 60 }
+#[cfg(windows)]
 fn local_of(utc: i64) -> i64 {
     use windows::Win32::Foundation::SYSTEMTIME;
     use windows::Win32::System::Time::SystemTimeToTzSpecificLocalTime;

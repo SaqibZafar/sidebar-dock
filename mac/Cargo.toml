@@ -1,0 +1,27 @@
+# Sidebar Dock for macOS. The widgets, layout, settings and translations are the same files the Windows version is built
+# from (../src); this crate adds the window, drawing and system readings.
+[package]
+name = "sidebar-dock-mac"
+version = "0.9.1"
+edition = "2021"
+description = "Sidebar Dock for macOS"
+license = "MIT"
+repository = "https://github.com/SaqibZafar/sidebar-dock"
+
+[workspace]
+
+[[bin]]
+name = "SidebarDock"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+libc = "0.2"
+objc2 = "0.6"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

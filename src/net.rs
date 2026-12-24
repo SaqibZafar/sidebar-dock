@@ -1,6 +1,10 @@
 //! Web requests for the online widgets. Nothing here runs unless a widget the user turned on asks for it.
+#[cfg(windows)]
 use windows::core::*;
+#[cfg(windows)]
 use windows::Win32::Networking::WinHttp::*;
+#[cfg(target_os = "macos")]
+pub use crate::os::get_as;
 
 /// The largest reply accepted, so a broken or hostile server can't fill memory.
 pub const MAX: usize = 8 << 20;
@@ -11,6 +15,7 @@ pub const AGENT: &str = concat!("SidebarDock/", env!("CARGO_PKG_VERSION"));
 /// (`App::fetch` does that for widgets). `headers` are extra request headers, such as an API key.
 pub fn get(url: &str, headers: &[(&str, &str)]) -> std::result::Result<Vec<u8>, String> { get_as(url, headers, AGENT) }
 /// The same, naming the program differently: some services ask for contact details in the name.
+#[cfg(windows)]
 pub fn get_as(url: &str, headers: &[(&str, &str)], agent: &str) -> std::result::Result<Vec<u8>, String> {
     let fail = |what: &str| format!("{what} ({})", Error::from_win32().message());
     unsafe {

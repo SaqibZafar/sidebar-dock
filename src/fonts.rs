@@ -36,7 +36,26 @@ fn recommended(lang: &str) -> [(&'static str, &'static str); 3] {
         _ => [("Geist", t("Built in, clean and compact")), ("Inter", t("Very clear at small sizes")), ("IBM Plex Sans", t("Plain, with a technical feel"))],
     }
 }
+/// Fonts that come with macOS and suit the language. Only the installed ones are shown.
+#[cfg(target_os = "macos")]
+fn windows_fonts(lang: &str) -> Vec<(&'static str, &'static str)> {
+    let mut v = vec![(crate::gfx::SYSTEM_FONT, t("Windows default"))];
+    v.extend(match script(lang) {
+        'a' => {
+            let mut v = vec![("Geeza Pro", t("Plain script, fits more")), ("Al Nile", t("Modern and even")), ("Baghdad", t("Traditional, like print"))];
+            if lang == "ur" { v.insert(0, ("Noto Nastaliq Urdu", t("Nastaliq, as Urdu is usually printed"))); }
+            v
+        }
+        'b' => vec![("Kohinoor Bangla", t("Plain and even")), ("Bangla MN", t("Traditional, like print"))],
+        'd' => vec![("Kohinoor Devanagari", t("Plain and even")), ("Devanagari MT", t("Traditional, like print"))],
+        'z' => vec![("PingFang SC", t("Light and modern")), ("Songti SC", t("Traditional, like print")), ("Kaiti SC", t("Brush style"))],
+        'j' => vec![("Hiragino Sans", t("Plain and even")), ("Hiragino Mincho ProN", t("Traditional, like print"))],
+        _ => vec![("Helvetica Neue", t("Familiar and neutral")), ("Avenir Next", t("Modern and even")), ("Verdana", t("Wide, very legible")), ("Georgia", t("Serif, like print")), ("Menlo", t("Even width, for code"))],
+    });
+    v
+}
 /// Fonts that come with Windows and suit the language. Only the installed ones are shown.
+#[cfg(windows)]
 fn windows_fonts(lang: &str) -> Vec<(&'static str, &'static str)> {
     match script(lang) {
         'a' => {
@@ -386,6 +405,7 @@ mod tests {
     /// Opens the real font list for Urdu, types "gul" and presses Enter. Run by hand with --ignored.
     #[test]
     #[ignore]
+    #[cfg(windows)]
     fn live_picker() {
         let lang = std::env::var("FONTS_LANG").unwrap_or_else(|_| "ur".into());
         crate::i18n::set(&lang, false);

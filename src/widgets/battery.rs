@@ -28,6 +28,9 @@ pub fn reading(ac: u8, flag: u8, pct: u8, saver: u8, secs: u32) -> Power {
     let mins = if secs == u32::MAX || secs == 0 || plugged { None } else { Some(secs.div_ceil(60)).filter(|&m| m <= MAX_MINS) };
     Power::Battery { pct, charging, plugged, saver: saver == 1, mins }
 }
+#[cfg(target_os = "macos")]
+fn read() -> Power { let (ac, flag, pct, saver, secs) = crate::os::battery(); reading(ac, flag, pct, saver, secs) }
+#[cfg(windows)]
 fn read() -> Power {
     let mut p = windows::Win32::System::Power::SYSTEM_POWER_STATUS::default();
     if unsafe { windows::Win32::System::Power::GetSystemPowerStatus(&mut p) }.is_err() { return Power::None { plugged: true, saver: false }; }

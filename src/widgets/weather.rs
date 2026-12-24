@@ -2,7 +2,7 @@
 //! One still drawing per condition, on the prayer card's sky for clear weather and a fixed grey for the rest.
 use super::*;
 use crate::json::J;
-use windows_numerics::Vector2;
+use crate::gfx::Vector2;
 
 /// The sky a drawing shows. Clear and partly cloudy also have a night form (a moon in place of the sun).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -57,6 +57,9 @@ pub fn iso(s: &str) -> Option<i64> {
     Some(days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + sec)
 }
 /// The PC's own offset from UTC, for MET Norway, whose times are all UTC.
+#[cfg(target_os = "macos")]
+fn pc_offset() -> i64 { crate::os::utc_offset(crate::os::unix_now()) }
+#[cfg(windows)]
 fn pc_offset() -> i64 {
     use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
     let (l, u) = unsafe { (GetLocalTime(), GetSystemTime()) };
