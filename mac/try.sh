@@ -46,13 +46,14 @@ install)
   "$mine" --uninstall; sleep 1
   ls ~/Applications ~/Library/LaunchAgents; echo "still running after uninstall: $(pgrep -l SidebarDock)"
   echo "== the released 0.9.1 is installed and running; then this version is opened"
+  # As on a Mac that has only ever had 0.9.1: nothing this version has written so far may count.
+  printf "layout=cpu:m,notes:m,mem:s\nlook=1\nkv.notes.text=Keep me\n" > $cfg/settings.ini
   gh run download 51634945544 -R "$GITHUB_REPOSITORY" -n dmg -D "$tmp/old" && hdiutil attach "$tmp"/old/*.dmg -nobrowse -mountpoint "$tmp/olddisk" >/dev/null
   of() { plutil -extract CFBundleShortVersionString raw "$1/Contents/Info.plist"; }
   "$tmp/olddisk/Sidebar Dock.app/Contents/MacOS/SidebarDock" --install; sleep 1; pgrep -x SidebarDock >/dev/null || open -n "$HOME/Applications/Sidebar Dock.app"; sleep 5
-  echo "kv.notes.text=Keep me" >> $cfg/settings.ini
   echo "installed $(of "$HOME/Applications/Sidebar Dock.app"), running: $(pgrep -fl SidebarDock)"
   open -n "$app"; sleep 6; snap update-asks; hand press; sleep 14; snap updated; hand windows
-  echo "installed $(of "$HOME/Applications/Sidebar Dock.app"), running: $(pgrep -fl SidebarDock)"; grep "kv.notes" $cfg/settings.ini; "$mine" --status
+  echo "installed $(of "$HOME/Applications/Sidebar Dock.app"), running: $(pgrep -fl SidebarDock)"; grep -E "kv.notes|mac.asked|^layout" $cfg/settings.ini; "$mine" --status
   ;;
 widgets)
   all="layout=prayer:m,weather:m,media:m,power:l,battery:s,mem:s,gpu:s,qibla:s,calendar:m,world:m,timer:m,notes:m,todo:m,cpu:m,net:m,drives:m,apps:m"
