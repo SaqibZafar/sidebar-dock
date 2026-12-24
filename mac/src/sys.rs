@@ -71,10 +71,22 @@ pub fn uninstall() {
 }
 
 // ---- app names and icons ----
-/// The name to show for a process and its app's icon as `px` by `px` premultiplied pixels.
+/// The name to show for a process. Its app's icon follows a moment later, as mail to the dock: macOS' icon service can
+/// take long to answer, above all just after the Mac has started, and the dock must not wait for it.
 pub fn describe(pid: u32, fallback: &str, px: i32) -> (String, Option<Vec<u8>>) {
+    use std::sync::mpsc::{channel, Sender};
+    use std::sync::OnceLock;
+    static ASK: OnceLock<Sender<(String, String, i32)>> = OnceLock::new();
     let path = crate::data::path_of(pid);
-    (fallback.to_string(), crate::data::name_of(&path).1.and_then(|app| crate::gfx::file_icon(app, px)))
+    if let Some(app) = crate::data::name_of(&path).1 {
+        let ask = ASK.get_or_init(|| {
+            let (tx, rx) = channel::<(String, String, i32)>();
+            std::thread::spawn(move || for (name, app, px) in rx { if let Some(i) = crate::gfx::file_icon(&app, px) { crate::post_icon(name, i, px); } });
+            tx
+        });
+        let _ = ask.send((fallback.to_string(), app.to_string(), px));
+    }
+    (fallback.to_string(), None)
 }
 
 /// Only runs when the user clicks "Public IP".

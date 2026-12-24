@@ -62,7 +62,8 @@ pub struct App {
 enum Grip { Move { from: (f64, f64), was: Area, moving: bool }, Left(Area), Right(Area), Bottom(Area) }
 
 /// What background threads send to the main one.
-enum Mail { Data(usize, u32, Result<Vec<u8>, String>), Ip(Option<String>) }
+enum Mail { Data(usize, u32, Result<Vec<u8>, String>), Ip(Option<String>), Icon(String, Vec<u8>, i32) }
+pub fn post_icon(name: String, pixels: Vec<u8>, px: i32) { post(Mail::Icon(name, pixels, px)); }
 static MAIL: Mutex<VecDeque<Mail>> = Mutex::new(VecDeque::new());
 fn post(m: Mail) {
     if let Ok(mut q) = MAIL.lock() { q.push_back(m); }
@@ -642,6 +643,20 @@ impl App {
             _ => {}
         }
     }
+    /// Takes in what the background threads have sent. True when there was something.
+    fn read_mail(&mut self) -> bool {
+        let mut any = false;
+        while let Some(m) = MAIL.lock().ok().and_then(|mut q| q.pop_front()) {
+            any = true;
+            match m {
+                Mail::Ip(ip) => { self.public_ip = ip; self.ip_busy = false; if self.public_ip.is_none() { self.note = Some((t("Could not look up the public IP.").into(), Instant::now())); } }
+                Mail::Icon(name, pixels, px) => { let i = self.g.bitmap(&pixels, px as u32); self.names.insert(name.to_lowercase(), (name, i)); }
+                Mail::Data(kind, _, r) if kind == fonts::KIND => { fonts::arrived(self, r); self.tg = None; self.cfg.save(); }
+                Mail::Data(kind, tag, r) => if kind < KINDS.len() { (KINDS[kind].data)(self, tag, r); },
+            }
+        }
+        any
+    }
     /// Asks macOS where the Mac is. The first time, macOS asks the user. The position stays on this Mac.
     fn locate(&mut self) {
         if self.loc_busy || self.win_id.is_null() { return; }
@@ -962,14 +977,7 @@ fn callbacks(b: &mut objc2::runtime::ClassBuilder) {
     extern "C-unwind" fn theme(_: *mut AnyObject, _: Sel, _: *mut AnyObject) { with(|a| { a.win = (sys::windows_light(), sys::windows_contrast()); a.draw() }) }
     extern "C-unwind" fn seen(_: *mut AnyObject, _: Sel, _: *mut AnyObject) { with(|a| { let was = a.away; a.away = a.unseen(); if was && !a.away { a.covered = false; a.draw(); } }) }
     extern "C-unwind" fn mail(_: *mut AnyObject, _: Sel, _: *mut AnyObject) {
-        with(|a| while let Some(m) = MAIL.lock().ok().and_then(|mut q| q.pop_front()) {
-            match m {
-                Mail::Ip(ip) => { a.public_ip = ip; a.ip_busy = false; if a.public_ip.is_none() { a.note = Some((t("Could not look up the public IP.").into(), Instant::now())); } }
-                Mail::Data(kind, _, r) if kind == fonts::KIND => { fonts::arrived(a, r); a.tg = None; a.cfg.save(); }
-                Mail::Data(kind, tag, r) => if kind < KINDS.len() { (KINDS[kind].data)(a, tag, r); },
-            }
-            a.draw();
-        })
+        with(|a| if a.read_mail() { a.draw(); })
     }
     extern "C-unwind" fn found(_: *mut AnyObject, _: Sel, _: *mut AnyObject, all: *mut AnyObject) {
         let c: Coord = unsafe { let l: Id = msg_send![all, lastObject]; if l.is_null() { return; } msg_send![l, coordinate] };
@@ -1014,7 +1022,10 @@ fn shot(a: &[String]) -> Result<(), String> {
         app.d.tick(false, true);
         for kind in app.cfg.layout.iter().map(|e| e.0).collect::<Vec<_>>() { (KINDS[kind].tick)(&mut app); }
         app.d.ip = "192.168.1.10".into();
+        let width = app.lw();
+        app.render((width * scale) as i32, (h as f32 * scale) as i32, scale);
         std::thread::sleep(std::time::Duration::from_secs(1));
+        app.read_mail();
     }
     let width = app.lw();
     app.render((width * scale) as i32, (h as f32 * scale) as i32, scale);
@@ -1126,6 +1137,7 @@ fn main() {
     }
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN); }
     start_app();
+    if let Some(b) = sys::bundle() { app_icon(&b.join("Contents/Resources/AppIcon.icns")); }
     let cfg = Cfg::load();
     i18n::set(&cfg.lang, cfg.numerals == 1);
     // Opened from a disk image or the Downloads folder: offer to install, once.

@@ -17,6 +17,8 @@ crash() { if [ -f $cfg/crash.txt ]; then echo "CRASH after $1"; cat $cfg/crash.t
 stuck() { if ! swift mac/click.swift windows | grep -q "(3[0-9][0-9]\.0\|(6[0-9][0-9]\.0\|260\.0\|, 3)\|-2147"; then echo "NO WINDOW after $SECONDS s"; sample SidebarDock 1 -file "$out/stuck-$1.txt" >/dev/null 2>&1; grep -A45 "Call graph" "$out/stuck-$1.txt" | cut -c1-150; fi; }
 start() { DOCK_TEST=1 "$exe" "$@" 2>"$out/err.log" & sleep 5; stuck start; }
 hand() { swift mac/click.swift "$@" "$out"; }
+# These machines come with "Reduce transparency" on, which makes frosted glass solid.
+sudo defaults write com.apple.universalaccess reduceTransparency -bool false 2>&1; defaults write com.apple.universalaccess reduceTransparency -bool false 2>&1; killall cfprefsd Dock WindowManager SystemUIServer 2>/dev/null; sleep 2
 hand wallpaper
 
 case $part in

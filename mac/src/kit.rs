@@ -18,6 +18,15 @@ pub fn level_desktop() -> isize { unsafe { CGWindowLevelForKey(18) as isize + 1 
 pub fn app() -> Id { unsafe { msg_send![class!(NSApplication), sharedApplication] } }
 /// This program lives in the menu bar and on the screen edge, not in the Dock.
 pub fn start_app() { unsafe { let a = app(); let _: Bool = msg_send![a, setActivationPolicy: 1isize]; } }
+/// Gives questions the app's own picture, straight from its file, so they need not wait for macOS' icon service.
+pub fn app_icon(file: &std::path::Path) {
+    pool(|| unsafe {
+        let p = ns(&file.to_string_lossy());
+        let i: Id = msg_send![class!(NSImage), alloc];
+        let i: Id = msg_send![i, initWithContentsOfFile: p.id()];
+        if !i.is_null() { let _: () = msg_send![app(), setApplicationIconImage: i]; let _: () = msg_send![i, release]; }
+    })
+}
 
 // ---- screens. Places are in points from the top left of the main screen, y down, as the dock's own drawing is. ----
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
