@@ -15,19 +15,48 @@ func drag(_ a: CGPoint, _ b: CGPoint) {
 }
 func drop(_ b: CGPoint) { post(.leftMouseUp, b); usleep(700_000) }
 func key(_ c: CGKeyCode) { for d in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: c, keyDown: d)!.post(tap: .cghidEventTap); usleep(40_000) }; usleep(300_000) }
-let out = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "."
-func snap(_ n: String) { let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", "-C", "\(out)/drive-\(n).png"]; try! p.run(); p.waitUntilExit() }
+func click(_ x: CGFloat, _ y: CGFloat) { let p = CGPoint(x: x, y: y); post(.mouseMoved, p); post(.leftMouseDown, p); post(.leftMouseUp, p); usleep(700_000) }
+func type(_ s: String) { for c in s { let u = Array(String(c).utf16); for d in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: d)!; e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u); e.post(tap: .cghidEventTap); usleep(15_000) } }; usleep(400_000) }
+func command(_ c: CGKeyCode) { for d in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: c, keyDown: d)!; e.flags = .maskCommand; e.post(tap: .cghidEventTap); usleep(40_000) }; usleep(400_000) }
+let out = CommandLine.arguments.last!
+func snap(_ n: String) { let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", "-C", "\(out)/\(n).png"]; try! p.run(); p.waitUntilExit() }
+var f = dock()
 switch CommandLine.arguments[1] {
+case "wallpaper":
+    // Something with colour behind the frosted glass.
+    let i = NSImage(size: NSSize(width: 1920, height: 1080)); i.lockFocus()
+    NSGradient(colors: [.systemOrange, .systemPink, .systemTeal, .systemGreen])!.draw(in: NSRect(x: 0, y: 0, width: 1920, height: 1080), angle: 60)
+    for k in 0..<20 { NSColor.white.setFill(); NSRect(x: k * 100, y: k * 54, width: 40, height: 40).fill() }
+    i.unlockFocus()
+    let u = URL(fileURLWithPath: NSTemporaryDirectory() + "paper.png")
+    try! NSBitmapImageRep(data: i.tiffRepresentation!)!.representation(using: .png, properties: [:])!.write(to: u)
+    try? NSWorkspace.shared.setDesktopImageURL(u, for: NSScreen.main!)
 case "info":
     for s in NSScreen.screens { print("screen", s.frame, s.visibleFrame, s.backingScaleFactor) }
     print("may post events:", CGPreflightPostEventAccess())
 case "windows": for w in wins() { print(w) }
+case "install":
+    print("question", f); click(f.midX, f.minY + 215)
+    if dock().height == f.height { key(36) }
+case "typing":
+    click(f.minX + 160, f.minY + 140); print("notes", wins()); type("Milk, eggs"); key(36); type("Call Ali"); snap("notes"); command(0); command(8); key(124); command(9); command(36); snap("notes-done")
+    // Settings, Font: the searchable list.
+    click(f.minX + 292, f.minY + 21); snap("settings"); click(f.minX + 260, f.minY + 533); snap("fonts"); type("georg"); snap("fonts-search"); key(36); snap("fonts-done")
+    click(f.minX + 260, f.minY + 503); snap("languages"); key(53)
+    click(f.minX + 260, f.minY + 533); print("list open", wins()); click(500, 500); usleep(500_000); print("after a click elsewhere", wins())
+case "media": click(f.midX, f.minY + 190); usleep(2_000_000); snap("after-press")
+case "arrange":
+    // Pick a card up by its empty middle and drop it lower down.
+    let a = CGPoint(x: f.minX + 80, y: f.minY + 95), b = CGPoint(x: f.minX + 480, y: f.minY + 400)
+    drag(a, b); snap("dragging"); drop(b); snap("dropped")
 default:
-    var f = dock(); print("dock", f)
+    print("dock", f)
     // The header's empty part: pull the dock off the edge.
     drag(CGPoint(x: f.minX + 90, y: f.minY + 12), CGPoint(x: 400, y: 200)); snap("moving"); drop(CGPoint(x: 400, y: 200)); print("after moving", wins()); snap("floating")
-    f = dock(); right(f.midX, f.minY + 200); snap("menu"); key(53)
-    right(f.minX + 90, f.minY + 12); snap("dockmenu"); key(125); key(36); print("after choosing Pinned", wins()); snap("pinned")
+    f = dock(); let h = CGPoint(x: f.midX, y: f.maxY - 3); drag(h, CGPoint(x: h.x, y: h.y - 200)); drop(CGPoint(x: h.x, y: h.y - 200)); print("after shortening", wins())
+    f = dock(); right(f.midX, f.minY + 130); snap("card-menu"); key(53)
+    // The header back to the right edge pins it.
+    drag(CGPoint(x: f.minX + 90, y: f.minY + 12), CGPoint(x: 1915, y: 300)); snap("snapping"); drop(CGPoint(x: 1915, y: 300)); print("after the edge", wins())
     // A side edge: narrower, then wider.
     f = dock(); let e = CGPoint(x: f.minX + 2, y: f.midY); drag(e, CGPoint(x: e.x + 150, y: e.y)); drop(CGPoint(x: e.x + 150, y: e.y)); print("after narrowing", wins()); snap("narrow")
     f = dock(); let n = CGPoint(x: f.minX + 2, y: f.midY); drag(n, CGPoint(x: n.x - 150, y: n.y)); drop(CGPoint(x: n.x - 150, y: n.y)); print("after widening", wins())

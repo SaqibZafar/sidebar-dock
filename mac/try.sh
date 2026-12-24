@@ -1,44 +1,73 @@
 #!/bin/bash
 # Runs the built app on a throwaway build machine and takes pictures of it. Used by the workflow only: it installs and
-# uninstalls the app.
+# uninstalls the app. Give the part to try: basic, install, widgets, typing or media.
 cd "$(dirname "$0")/.."
+part=$1
 mkdir -p shots; out=$PWD/shots; tmp=$(mktemp -d)
-exec > >(tee "$PWD/try.log") 2>&1
-app="$PWD/mac/out/dmg/Sidebar Dock.app"; exe="$app/Contents/MacOS/SidebarDock"
-sw_vers; sysctl -n machdep.cpu.brand_string
-otool -L "$exe" | head -20; lipo -info "$exe"; vtool -show-build "$exe" | grep -i minos
-echo "build machine's folder names inside: $(strings "$exe" | grep -c "/Users/")"
-cfg=~/.sidebardock
+exec > >(tee "$out/try.log") 2>&1
+cfg=~/.sidebardock; mkdir -p $cfg
+sw_vers | tr '\n' ' '; echo
+# Opened the way a user would, from the disk image.
+hdiutil attach dmg/*.dmg -nobrowse -mountpoint "$tmp/disk" >/dev/null
+app="$tmp/disk/Sidebar Dock.app"; exe="$app/Contents/MacOS/SidebarDock"
 snap() { screencapture -x "$out/$1.png"; }
 stop() { pkill -x SidebarDock; sleep 1; }
 crash() { if [ -f $cfg/crash.txt ]; then echo "CRASH after $1"; cat $cfg/crash.txt; mv $cfg/crash.txt $cfg/crash-$1.txt; fi; }
+start() { DOCK_TEST=1 "$exe" "$@" 2>"$out/err.log" & sleep 4; }
+hand() { swift mac/click.swift "$@" "$out"; }
+hand wallpaper
 
-echo "== drawings"
-draw() { "$exe" --shot "$tmp/$1.bmp" "$2" "$3" 900 "$4" 2 "" 3; sips -s format png "$tmp/$1.bmp" --out "$out/$1.png" >/dev/null; }
-draw pin pin 1000 -; draw desk desk 1000 -; draw window window 800 -; draw settings pin 1400 settings
-
-echo "== the real window"
-swift mac/click.swift info
-DOCK_TEST=1 "$exe" --test-note & sleep 3; snap live-note; sleep 9; snap live
-ps -x -o pid,rss,%cpu,command | grep -E "SidebarDock|osascript" | grep -v grep | cut -c1-140
-swift mac/click.swift windows
-sleep 5; ps -o rss,%cpu,time -p "$(pgrep -x SidebarDock)"
-crash live
-swift mac/click.swift drive "$out"
-crash drive
-stop; sleep 3; echo "left over: $(pgrep -l osascript)"
-
-echo "== install"
-"$exe" --install; sleep 6
-"$HOME/Applications/Sidebar Dock.app/Contents/MacOS/SidebarDock" --status
-ls ~/Applications; plutil -lint ~/Library/LaunchAgents/io.github.saqibzafar.sidebardock.plist
-pgrep -l SidebarDock; snap installed; stop
-echo "== started the way macOS does at sign-in"
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.saqibzafar.sidebardock.plist; sleep 3
-launchctl print gui/$(id -u)/io.github.saqibzafar.sidebardock | grep -E "state|last exit"; pgrep -l SidebarDock
-"$HOME/Applications/Sidebar Dock.app/Contents/MacOS/SidebarDock" --uninstall; sleep 1
-ls ~/Applications ~/Library/LaunchAgents; echo "still running after uninstall: $(pgrep -l SidebarDock)"
-crash install
-echo "== first start asks"
-mv $cfg "$tmp/old"; open -n "$app"; sleep 5; snap first; stop; crash first
+case $part in
+basic)
+  codesign --verify --strict "$app" && echo "signature whole"
+  start --test-note; snap live-note; sleep 6; snap live
+  hand info; hand windows; hand basic
+  ps -o rss,%cpu,time -p "$(pgrep -x SidebarDock)"
+  ;;
+install)
+  # "Install" pressed in the question the first start asks.
+  open -n "$app"; sleep 6; snap first; hand install; sleep 6; snap installed
+  mine="$HOME/Applications/Sidebar Dock.app/Contents/MacOS/SidebarDock"
+  "$mine" --status; plutil -lint ~/Library/LaunchAgents/io.github.saqibzafar.sidebardock.plist; ps -x -o command | grep "[S]idebarDock"
+  stop
+  echo "== started the way macOS does at sign-in"
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.saqibzafar.sidebardock.plist; sleep 3
+  launchctl print gui/$(id -u)/io.github.saqibzafar.sidebardock | grep -E "state|last exit"; pgrep -l SidebarDock
+  echo "== a second copy leaves at once"; "$mine"; echo "exit $?"; pgrep -l SidebarDock
+  "$mine" --uninstall; sleep 1
+  ls ~/Applications ~/Library/LaunchAgents; echo "still running after uninstall: $(pgrep -l SidebarDock)"
+  ;;
+widgets)
+  all="layout=prayer:m,weather:m,media:m,power:l,battery:s,mem:s,gpu:s,qibla:s,calendar:m,world:m,timer:m,notes:m,todo:m,cpu:m,net:m,drives:m,apps:m"
+  city="place=Lahore\ncc=PK\nlat=31.52\nlon=74.36\nasked=1\nkv.notes.text=Call the bank\nmethod=1"
+  draw() { printf "$2\n" > "$tmp/$1.ini"; "$exe" --shot "$tmp/$1.bmp" $3 950 900 "$4" 1.5 "$tmp/$1.ini" 2; sips -s format png "$tmp/$1.bmp" --out "$out/$1.png" >/dev/null; }
+  draw all "$all\n$city\ncols=4" pin - &
+  draw light "$all\n$city\ncols=4\ntheme=1" pin - &
+  draw urdu "$all\n$city\ncols=4\nlang=ur" pin - &
+  wait
+  printf "$all\n$city\ncols=4\nlook=1\n" > $cfg/settings.ini
+  start; sleep 5; snap frosted; ps -o rss,%cpu,time -p "$(pgrep -x SidebarDock)"; hand arrange; stop
+  printf "$all\n$city\ncols=2\nlook=1\nmode=1\ntheme=1\n" > $cfg/settings.ini
+  start; snap glass-desktop
+  ;;
+typing)
+  printf "layout=notes:m,todo:m,cpu:m\nlook=1\n" > $cfg/settings.ini
+  start; hand typing; grep "^kv" $cfg/settings.ini
+  ;;
+media)
+  printf "layout=media:l,cpu:m\n" > $cfg/settings.ini
+  python3 - "$tmp/tone.wav" <<'P'
+import sys,wave,math,struct
+w=wave.open(sys.argv[1],'w'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000)
+w.writeframes(b''.join(struct.pack('<h',int(2000*math.sin(i*.3))) for i in range(8000*120))); w.close()
+P
+  afconvert "$tmp/tone.wav" "$tmp/Test Tone.m4a" -f m4af -d aac
+  start; open -a "QuickTime Player" "$tmp/Test Tone.m4a"; sleep 4
+  osascript -e 'tell application "QuickTime Player" to play document 1'; sleep 5; snap playing; hand media
+  osascript -e 'tell application "QuickTime Player" to get playing of document 1'
+  ps -x -o %cpu,rss,command | grep "[o]sascript" | cut -c1-60
+  stop; sleep 3; echo "left over: $(pgrep -l osascript)"
+  ;;
+esac
+crash $part; cat "$out/err.log" 2>/dev/null
 exit 0

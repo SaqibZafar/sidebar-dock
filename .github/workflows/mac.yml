@@ -4,25 +4,38 @@ on:
   workflow_dispatch:
 permissions: { contents: read }
 jobs:
-  build:
+  test:
     runs-on: macos-15-intel
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: rustup target add x86_64-apple-darwin
       - name: Tests
         run: cd mac && RUST_BACKTRACE=1 cargo test --locked -- --nocapture --test-threads=2 2>&1 | tee ../test.log; exit ${PIPESTATUS[0]}
-      - name: Build
-        if: always()
-        run: bash mac/build.sh
-      - name: Try it
-        if: always()
-        run: bash mac/try.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with:
-          name: mac
-          path: |
-            mac/out/*.dmg
-            shots
-            *.log
+        with: { name: test-log, path: test.log }
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash mac/build.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: dmg, path: "mac/out/*.dmg" }
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-26-intel]
+        part: [basic, install, widgets, typing, media]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: dmg, path: dmg }
+      - run: bash mac/try.sh ${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "${{ matrix.os }}-${{ matrix.part }}", path: shots }
