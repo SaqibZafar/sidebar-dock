@@ -14,9 +14,10 @@ func drag(_ a: CGPoint, _ b: CGPoint) {
     usleep(200_000)
 }
 func drop(_ b: CGPoint) { post(.leftMouseUp, b); usleep(700_000) }
-func key(_ c: CGKeyCode) { for d in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: c, keyDown: d)!.post(tap: .cghidEventTap); usleep(40_000) }; usleep(300_000) }
+// Flags are always set: a new event otherwise carries on with the last one's, such as Command.
+func key(_ c: CGKeyCode) { for d in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: c, keyDown: d)!; e.flags = []; e.post(tap: .cghidEventTap); usleep(40_000) }; usleep(300_000) }
 func click(_ x: CGFloat, _ y: CGFloat) { let p = CGPoint(x: x, y: y); post(.mouseMoved, p); post(.leftMouseDown, p); post(.leftMouseUp, p); usleep(700_000) }
-func type(_ s: String) { for c in s { let u = Array(String(c).utf16); for d in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: d)!; e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u); e.post(tap: .cghidEventTap); usleep(15_000) } }; usleep(400_000) }
+func type(_ s: String) { for c in s { let u = Array(String(c).utf16); for d in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: d)!; e.flags = []; e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u); e.post(tap: .cghidEventTap); usleep(15_000) } }; usleep(400_000) }
 func command(_ c: CGKeyCode) { for d in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: c, keyDown: d)!; e.flags = .maskCommand; e.post(tap: .cghidEventTap); usleep(40_000) }; usleep(400_000) }
 let out = CommandLine.arguments.last!
 func snap(_ n: String) { let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", "-C", "\(out)/\(n).png"]; try! p.run(); p.waitUntilExit() }
@@ -39,7 +40,10 @@ case "install":
     print("question", f); snap("question"); click(f.maxX - 60, f.maxY - 32)
     if dock().height == f.height { key(36) }
 case "typing":
-    click(f.minX + 160, f.minY + 140); print("notes", wins()); type("Milk, eggs"); key(36); type("Call Ali"); snap("notes"); command(0); command(8); key(124); command(9); command(36); snap("notes-done")
+    click(f.minX + 160, f.minY + 140); print("notes", wins()); type("Milk, eggs"); key(36); type("Call Ali"); snap("notes"); print("in front", NSWorkspace.shared.frontmostApplication?.localizedName ?? "-", wins().count); command(0); command(8); key(124); command(9); command(36); snap("notes-done")
+    click(f.minX + 160, f.minY + 160); type(" Buy rice"); NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Calculator.app")); usleep(6_000_000); snap("notes-behind")
+    if let w = wins().first(where: { $0.2 == 101 })?.1 { click(w.minX + 60, w.minY + 100); type("!"); command(36) } else { print("the note closed") }
+    print("after another program", wins().count); snap("notes-after")
     // Settings, Font: the searchable list.
     click(f.minX + 292, f.minY + 21); snap("settings"); click(f.minX + 260, f.minY + 567); snap("fonts"); type("georg"); snap("fonts-search"); key(36); snap("fonts-done")
     click(f.minX + 260, f.minY + 535); snap("languages"); key(53)

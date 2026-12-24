@@ -528,6 +528,7 @@ fn run(kind: Kind, title: &str, search: &str, text: &str) -> Done {
         if !text.is_empty() { let _: () = msg_send![p.edit, selectAll: NIL]; }
     });
     p.query = p.typed();
+    let first = p.query.clone();
     let began = std::time::Instant::now();
     while matches!(p.done, Done::No) {
         pool(|| unsafe {
@@ -536,9 +537,14 @@ fn run(kind: Kind, title: &str, search: &str, text: &str) -> Done {
             let e: Id = msg_send![app(), nextEventMatchingMask: usize::MAX, untilDate: until, inMode: mode.id(), dequeue: Bool::YES];
             if !e.is_null() && !p.event(e) { let _: () = msg_send![app(), sendEvent: e]; }
             if !matches!(p.done, Done::No) { return; }
-            // Switching to another program closes the pop-up, as it would a menu.
+            // Switching to another program closes the pop-up, as it would a menu, unless something has been typed in it:
+            // that waits for its button, so a program that comes to the front by itself does not lose a note.
             let key: Bool = msg_send![win, isKeyWindow];
-            if key.as_bool() { p.had = true; } else if p.had { p.finish(false); return; }
+            if key.as_bool() { p.had = true; }
+            else if matches!(p.kind, Kind::Prompt { .. }) && p.typed() != first {}
+            // A change of front that was already on its way when the pop-up opened: take the keyboard back.
+            else if p.had && began.elapsed().as_millis() < 1000 { let _: () = msg_send![win, makeKeyAndOrderFront: NIL]; }
+            else if p.had { p.finish(false); return; }
             else if !p.had && began.elapsed().as_secs() > 20 { p.finish(false); return; } // never got the keyboard
             let q = p.typed();
             if q != p.query { p.query = q; if matches!(p.kind, Kind::Pick(_)) { p.refilter(); } }
