@@ -2,7 +2,7 @@ name: mac
 on:
   push: { branches: [mac] }
   workflow_dispatch:
-permissions: { contents: read }
+permissions: { contents: read, actions: read }
 jobs:
   test:
     runs-on: macos-15-intel
@@ -36,6 +36,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: dmg, path: dmg }
       - run: bash mac/try.sh ${{ matrix.part }}
+        env: { GH_TOKEN: "${{ github.token }}" }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "${{ matrix.os }}-${{ matrix.part }}", path: shots }
